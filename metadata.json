@@ -1,0 +1,6 @@
+{
+  "name": "Melon Cat Arena",
+  "description": "A Brotato-style arena survival game where you play as Melon Cat, auto-battle waves of garden pests, level up, merge up to 6 weapons, and unlock 8 unique cat variants.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

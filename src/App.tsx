@@ -5,11 +5,13 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { Music, Music2, Pause, Play, RotateCcw, Shield, Skull, Sprout, Volume2, VolumeX } from 'lucide-react';
+import { CarnivalFunShop } from './components/CarnivalFunShop';
 import { EndScreen } from './components/EndScreen';
 import { SplitShopScreen } from './components/SplitShopScreen';
 import { TitleScreen } from './components/TitleScreen';
+import { VsDraftOverlay } from './components/VsDraftOverlay';
 import { WeaponIcon } from './components/WeaponIcon';
-import { ARENA_CONFIGS, CHARACTER_MAP, TIER_COLORS } from './game/data';
+import { ARENA_CONFIGS, CHARACTER_MAP, FUN_ABILITY_MAP, TIER_COLORS } from './game/data';
 import { MelonCatEngine } from './game/engine';
 import { HudSnapshot } from './game/types';
 
@@ -48,7 +50,6 @@ export default function App() {
     engineRef.current?.setTouchEnd();
   };
 
-  const xpPct = snap ? Math.max(0, Math.min(100, (snap.xp / Math.max(1, snap.xpToNext)) * 100)) : 0;
   const bossPct =
     snap && snap.bossMaxHp > 0 ? Math.max(0, Math.min(100, (snap.bossHp / snap.bossMaxHp) * 100)) : 0;
 
@@ -68,8 +69,8 @@ export default function App() {
       {snap && (snap.phase === 'PLAYING' || snap.phase === 'PAUSED') && (
         <header className="fixed top-0 inset-x-0 z-10 pointer-events-none px-3 sm:px-5 pt-2.5">
           <div className="max-w-[1320px] mx-auto flex items-start justify-between gap-3">
-            {/* Left: Per-player compact HP + Shield bars + Team XP bar */}
-            <div className="flex flex-col gap-1.5 min-w-[180px] sm:min-w-[270px]">
+            {/* Left: Per-player compact HP + Shield + Individual Level/XP/Seeds bars */}
+            <div className="flex flex-col gap-1.5 min-w-[200px] sm:min-w-[300px]">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                 {snap.players.map((p) => {
                   const pct = Math.max(0, Math.min(100, (p.hp / Math.max(1, p.maxHp)) * 100));
@@ -77,63 +78,97 @@ export default function App() {
                     0,
                     Math.min(100, (p.shieldHp / Math.max(1, p.maxHp)) * 100)
                   );
+                  const pXpPct = Math.max(0, Math.min(100, (p.xp / Math.max(1, p.xpToNext)) * 100));
                   return (
-                    <div
-                      key={p.slot}
-                      className={`relative h-5 rounded-md bg-[#121417]/92 border overflow-hidden shadow ${
-                        p.alive ? '' : 'opacity-50'
-                      }`}
-                      style={{ borderColor: p.color }}
-                    >
+                    <div key={p.slot} className="flex flex-col gap-0.5">
                       <div
-                        className="h-full transition-[width] duration-100"
-                        style={{
-                          width: `${pct}%`,
-                          backgroundColor: p.alive ? '#e85a6f' : '#555b65',
-                        }}
-                      />
-                      {p.alive && p.shieldHp > 0 && (
+                        className={`relative h-5 rounded-md bg-[#121417]/92 border overflow-hidden shadow ${
+                          p.alive ? '' : 'opacity-50'
+                        }`}
+                        style={{ borderColor: p.color }}
+                      >
                         <div
-                          className="absolute inset-y-0 left-0 bg-[#63c8ff]/55 border-r border-[#b7e7ff] transition-[width] duration-100"
-                          style={{ width: `${shieldPct}%` }}
+                          className="h-full transition-[width] duration-100"
+                          style={{
+                            width: `${pct}%`,
+                            backgroundColor: p.alive ? '#e85a6f' : '#555b65',
+                          }}
                         />
-                      )}
-                      <div className="absolute inset-0 flex items-center justify-between px-1.5 text-[10px] font-bold text-white drop-shadow">
-                        <span className="font-mono-num" style={{ color: p.color }}>
-                          {p.label}
-                        </span>
-                        <span className="font-mono-num inline-flex items-center gap-0.5">
-                          {p.alive ? (
-                            <>
-                              {p.hp}/{p.maxHp}
-                              {p.shieldHp > 0 && (
-                                <span className="text-[#9be4ff] ml-0.5 inline-flex items-center">
-                                  <Shield size={8} className="mr-0.5" />+{p.shieldHp}
-                                </span>
-                              )}
-                            </>
-                          ) : (
-                            'KO'
-                          )}
-                        </span>
+                        {p.alive && p.shieldHp > 0 && (
+                          <div
+                            className="absolute inset-y-0 left-0 bg-[#63c8ff]/55 border-r border-[#b7e7ff] transition-[width] duration-100"
+                            style={{ width: `${shieldPct}%` }}
+                          />
+                        )}
+                        <div className="absolute inset-0 flex items-center justify-between px-1.5 text-[10px] font-bold text-white drop-shadow">
+                          <span className="font-mono-num" style={{ color: p.color }}>
+                            {p.label}
+                          </span>
+                          <span className="font-mono-num inline-flex items-center gap-0.5">
+                            {p.alive ? (
+                              <>
+                                {p.hp}/{p.maxHp}
+                                {p.shieldHp > 0 && (
+                                  <span className="text-[#9be4ff] ml-0.5 inline-flex items-center">
+                                    <Shield size={8} className="mr-0.5" />+{p.shieldHp}
+                                  </span>
+                                )}
+                                {(p.mechStage ?? 0) >= 3 && (
+                                  <span
+                                    className={`ml-1 text-[9px] font-mono-num font-bold ${
+                                      p.skyFlightActive
+                                        ? 'text-[#ffe066]'
+                                        : p.skyFlightReady
+                                          ? 'text-[#7ce85b]'
+                                          : 'text-[#9ea5b0]'
+                                    }`}
+                                  >
+                                    {p.skyFlightActive
+                                      ? `SKY ${Math.ceil(p.skyFlightTimer ?? 0)}s`
+                                      : p.skyFlightReady
+                                        ? 'FLY'
+                                        : 'USED'}
+                                  </span>
+                                )}
+                                {(p.gymStage ?? 0) > 0 && (
+                                  <span className="ml-1 text-[9px] font-mono-num font-bold text-[#fbbf24]">
+                                    M{p.gymStage}
+                                  </span>
+                                )}
+                              </>
+                            ) : (
+                              'KO'
+                            )}
+                          </span>
+                        </div>
+                      </div>
+                      {/* Individual per-player XP + Level + Seeds strip */}
+                      <div className="relative h-3.5 rounded bg-[#121417]/92 border border-[#323842] overflow-hidden shadow">
+                        <div
+                          className="h-full bg-gradient-to-r from-[#50c844] to-[#8cf56c] transition-[width] duration-100"
+                          style={{ width: `${pXpPct}%` }}
+                        />
+                        <div className="absolute inset-0 flex items-center justify-between px-1.5 text-[8.5px] font-bold font-mono-num text-[#f3f2ee] drop-shadow">
+                          <span>
+                            {snap.mode === 'vs'
+                              ? `W${p.vsRoundWins}`
+                              : `LV${p.level}`}
+                          </span>
+                          <span className="text-[#f5be41] inline-flex items-center gap-0.5 truncate max-w-[110px]">
+                            {snap.mode === 'vs' ? (
+                              p.funAbilityId ? FUN_ABILITY_MAP[p.funAbilityId].name : `Dash ${p.dashKey}`
+                            ) : (
+                              <>
+                                <Sprout size={8} />
+                                {p.seeds}
+                              </>
+                            )}
+                          </span>
+                        </div>
                       </div>
                     </div>
                   );
                 })}
-              </div>
-
-              {/* Shared Team XP Bar */}
-              <div className="relative h-3.5 rounded-md bg-[#121417]/92 border border-[#3a404a] overflow-hidden max-w-[270px] shadow">
-                <div
-                  className="h-full bg-gradient-to-r from-[#50c844] to-[#8cf56c] transition-[width] duration-100"
-                  style={{ width: `${xpPct}%` }}
-                />
-                <div className="absolute inset-0 flex items-center justify-between px-2 text-[9px] font-bold text-[#f3f2ee] drop-shadow">
-                  <span>LV {snap.level}</span>
-                  <span className="font-mono-num">
-                    {snap.xp}/{snap.xpToNext}
-                  </span>
-                </div>
               </div>
             </div>
 
@@ -144,6 +179,26 @@ export default function App() {
                   <>
                     <span className="text-[#ff87c6]">BLOB MADNESS</span>{' '}
                     {snap.isEndless ? `ENDLESS W${snap.wave}` : `W${snap.wave}/${snap.maxWaves}`}
+                  </>
+                ) : snap.mode === 'mirror_arena' ? (
+                  <>
+                    <span className="text-[#8cf5ff]">MIRROR ARENA</span>{' '}
+                    {snap.isEndless ? `ENDLESS W${snap.wave}` : `W${snap.wave}/${snap.maxWaves}`}
+                  </>
+                ) : snap.mode === 'junkyard' ? (
+                  <>
+                    <span className="text-[#f5be41]">THE JUNKYARD</span>{' '}
+                    {snap.isEndless ? `ENDLESS W${snap.wave}` : `W${snap.wave}/${snap.maxWaves}`}
+                  </>
+                ) : snap.mode === 'gym' ? (
+                  <>
+                    <span className="text-[#ff8a8a]">THE GYM</span>{' '}
+                    {snap.isEndless ? `ENDLESS W${snap.wave}` : `W${snap.wave}/${snap.maxWaves}`}
+                  </>
+                ) : snap.mode === 'vs' ? (
+                  <>
+                    <span className="text-[#d8b4fe]">VS COLOSSEUM</span>{' '}
+                    R{snap.vsRound}/{snap.vsMaxRounds} · {snap.vsFormat === '2v2' ? '2v2' : 'BRAWL'}
                   </>
                 ) : (
                   <>
@@ -164,19 +219,21 @@ export default function App() {
               </div>
             </div>
 
-            {/* Right: Shared Seeds + Independent Music / SFX / Pause */}
+            {/* Right: Solo Seeds + Independent Music / SFX / Pause */}
             <div className="flex items-center gap-1.5 sm:gap-2 pointer-events-auto">
-              <div className="flex flex-col items-end mr-1">
-                <div className="inline-flex items-center gap-1 font-mono-num font-bold text-[#f5be41] text-lg leading-none drop-shadow">
-                  <Sprout size={17} />
-                  {snap.seeds}
-                </div>
-                {snap.bagSeeds > 0 && (
-                  <div className="text-[10px] font-mono-num text-[#d9c48a] mt-0.5">
-                    +{snap.bagSeeds} bag
+              {snap.players.length === 1 && (
+                <div className="flex flex-col items-end mr-1">
+                  <div className="inline-flex items-center gap-1 font-mono-num font-bold text-[#f5be41] text-lg leading-none drop-shadow">
+                    <Sprout size={17} />
+                    {snap.players[0].seeds}
                   </div>
-                )}
-              </div>
+                  {snap.players[0].bagSeeds > 0 && (
+                    <div className="text-[10px] font-mono-num text-[#d9c48a] mt-0.5">
+                      +{snap.players[0].bagSeeds} bag
+                    </div>
+                  )}
+                </div>
+              )}
 
               <button
                 onClick={() => engineRef.current?.toggleMusicMute()}
@@ -228,8 +285,32 @@ export default function App() {
                     {snap.bossName}
                   </span>
                   <span className="text-[10px] font-mono-num font-bold text-[#ff8a9b]">
-                    {snap.mode === 'blob_madness' ? 'BLOB' : `D${snap.danger}`}
+                    {snap.mode === 'blob_madness'
+                      ? 'BLOB'
+                      : snap.mode === 'mirror_arena'
+                        ? 'GLASS'
+                        : snap.mode === 'junkyard'
+                          ? 'JUNK'
+                          : snap.mode === 'gym'
+                            ? 'GYM'
+                            : snap.mode === 'boss_rush'
+                              ? 'RUSH'
+                              : `D${snap.danger}`}
                   </span>
+                  {snap.bossPhase >= 2 && (
+                    <span
+                      className={`text-[10px] font-mono-num font-bold ${
+                        snap.bossPhase === 3 ? 'text-[#ff4d6d]' : 'text-[#ffaa33]'
+                      }`}
+                    >
+                      · {snap.bossPhase === 3 ? 'PHASE III APEX' : 'PHASE II ENRAGED'}
+                    </span>
+                  )}
+                  {snap.bossShieldActive && (
+                    <span className="text-[10px] font-mono-num font-bold text-[#fbbf24]">
+                      · SHIELDED
+                    </span>
+                  )}
                   {snap.bossAttackLabel && (
                     <span className="text-[11px] font-semibold text-[#ffd166] hidden sm:inline">
                       · {snap.bossAttackLabel}
@@ -304,6 +385,8 @@ export default function App() {
           onSetPlayerCount={(c) => engineRef.current?.setPlayerCount(c)}
           onSetDanger={(d) => engineRef.current?.setDanger(d)}
           onSetMode={(m) => engineRef.current?.setMode(m)}
+          onSetVsFormat={(f) => engineRef.current?.setVsFormat(f)}
+          onResumeRun={() => engineRef.current?.resumeSavedRun()}
           onSetSlotCharacter={(slot, cid) => engineRef.current?.setSlotCharacter(slot, cid)}
           onSetSlotWeapon={(slot, wid) => engineRef.current?.setSlotWeapon(slot, wid)}
           onStart={() => engineRef.current?.startGame()}
@@ -320,8 +403,16 @@ export default function App() {
             <h2 className="font-display text-2xl font-bold text-[#f3f2ee]">Paused</h2>
             <p className="text-xs text-[#9ea5b0] mt-1 font-mono-num">
               Wave {snap.wave}/{snap.maxWaves} ·{' '}
-              {snap.mode === 'blob_madness' ? 'Blob Madness' : `Danger ${snap.danger}`} · Kills{' '}
-              {snap.totalKills}
+              {snap.mode === 'blob_madness'
+                ? 'Blob Madness'
+                : snap.mode === 'mirror_arena'
+                  ? 'Mirror Arena'
+                  : snap.mode === 'junkyard'
+                    ? 'The Junkyard'
+                    : snap.mode === 'gym'
+                      ? 'The Gym'
+                      : `Danger ${snap.danger}`}{' '}
+              · Kills {snap.totalKills}
             </p>
 
             <div className="mt-4 bg-[#141619] border border-[#2c3036] rounded-lg p-3 text-left flex flex-col gap-1.5">
@@ -345,6 +436,14 @@ export default function App() {
                 <Play size={16} fill="currentColor" />
                 Resume
               </button>
+              {snap.mode !== 'vs' && (
+                <button
+                  onClick={() => engineRef.current?.saveAndLeaveRun()}
+                  className="w-full py-2.5 px-4 rounded-lg bg-[#f5be41] hover:bg-[#ffd06b] text-[#1a1408] font-display font-bold text-sm cursor-pointer"
+                >
+                  Save &amp; Leave
+                </button>
+              )}
               <button
                 onClick={() => engineRef.current?.startGame()}
                 className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-[#252a30] hover:bg-[#313740] border border-[#3d444d] text-[#f3f2ee] font-semibold text-sm cursor-pointer"
@@ -371,6 +470,7 @@ export default function App() {
           onRerollLevelUp={(slot) => engineRef.current?.rerollLevelUp(slot)}
           onBuy={(slot, uid) => engineRef.current?.buyOffer(slot, uid)}
           onToggleLock={(slot, uid) => engineRef.current?.toggleLockOffer(slot, uid)}
+          onToggleBan={(slot, uid) => engineRef.current?.toggleBanOffer(slot, uid)}
           onRerollShop={(slot) => engineRef.current?.rerollShop(slot)}
           onCombine={(slot, uid) => engineRef.current?.combineWeapon(slot, uid)}
           onSell={(slot, uid) => engineRef.current?.sellWeapon(slot, uid)}
@@ -378,8 +478,26 @@ export default function App() {
         />
       )}
 
-      {/* Victory / Defeat Screen */}
-      {snap && (snap.phase === 'VICTORY' || snap.phase === 'GAME_OVER') && (
+      {/* VS Mode Simultaneous Draft Overlays */}
+      {snap && (snap.phase === 'VS_DRAFT_LEVELS' || snap.phase === 'VS_DRAFT_WEAPON') && (
+        <VsDraftOverlay
+          snap={snap}
+          onPickLevel={(slot, id) => engineRef.current?.pickVsDraftLevel(slot, id)}
+          onPickWeapon={(slot, wid) => engineRef.current?.pickVsWeapon(slot, wid)}
+        />
+      )}
+
+      {/* Carnival Fun Shop (VS Winners Only) */}
+      {snap && snap.phase === 'VS_CARNIVAL_SHOP' && (
+        <CarnivalFunShop
+          snap={snap}
+          onPickFunAbility={(slot, aid) => engineRef.current?.pickVsFunAbility(slot, aid)}
+          onNextRound={() => engineRef.current?.startNextVsRound()}
+        />
+      )}
+
+      {/* Victory / Defeat / VS Match End Screen */}
+      {snap && (snap.phase === 'VICTORY' || snap.phase === 'GAME_OVER' || snap.phase === 'VS_END') && (
         <EndScreen
           snap={snap}
           onPlayAgain={() => engineRef.current?.startGame()}

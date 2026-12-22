@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   ArrowRight,
+  Ban,
   Cpu,
   Lock,
   Merge,
@@ -18,11 +19,13 @@ import {
   CHARACTER_MAP,
   DANGER_MAP,
   ITEM_MAP,
+  STAT_TOOLTIPS,
   STRUCTURE_MAP,
   TIER_COLORS,
   WEAPON_MAP,
   WEAPON_SETS,
   getEffectiveWeaponStats,
+  getPlayerBinding,
   getWeaponSellValue,
 } from '../game/data';
 import {
@@ -44,6 +47,7 @@ interface SplitShopScreenProps {
   onRerollLevelUp: (slot: PlayerSlotIndex) => void;
   onBuy: (slot: PlayerSlotIndex, offerUid: string) => void;
   onToggleLock: (slot: PlayerSlotIndex, offerUid: string) => void;
+  onToggleBan: (slot: PlayerSlotIndex, offerUid: string) => void;
   onRerollShop: (slot: PlayerSlotIndex) => void;
   onCombine: (slot: PlayerSlotIndex, weaponUid: string) => void;
   onSell: (slot: PlayerSlotIndex, weaponUid: string) => void;
@@ -104,42 +108,122 @@ export function SplitShopScreen({
   onRerollLevelUp,
   onBuy,
   onToggleLock,
+  onToggleBan,
   onRerollShop,
   onCombine,
   onSell,
   onNextWave,
 }: SplitShopScreenProps) {
   const count = snap.players.length;
-  const useTabs = count >= 3;
-  const [selectedTab, setSelectedTab] = useState<PlayerSlotIndex>(() => {
-    const firstPending = snap.players.find((pl) => pl.pendingLevelUps > 0);
-    return (firstPending ? firstPending.slot : 0) as PlayerSlotIndex;
-  });
+  // Simultaneous cursor index per player: 0..3 = offer/level-up card, 4 = reroll button
+  const [cursors, setCursors] = useState<[number, number, number, number]>([0, 0, 0, 0]);
 
   useEffect(() => {
-    if (selectedTab >= count) {
-      setSelectedTab(0);
-    }
-  }, [count, selectedTab]);
+    const onKeyDown = (e: KeyboardEvent) => {
+      const code = e.code;
+      const moveSlot = (slot: PlayerSlotIndex, dir: -1 | 1 | -2 | 2) => {
+        const p = snap.players[slot];
+        if (!p) return;
+        const maxIdx = p.pendingLevelUps > 0 ? p.levelUpChoices.length : p.shopOffers.length;
+        setCursors((prev) => {
+          const next = [...prev] as [number, number, number, number];
+          let idx = next[slot] + dir;
+          if (idx < 0) idx = maxIdx;
+          if (idx > maxIdx) idx = 0;
+          next[slot] = idx;
+          return next;
+        });
+      };
+
+      const confirmSlot = (slot: PlayerSlotIndex) => {
+        const p = snap.players[slot];
+        if (!p) return;
+        const idx = cursors[slot];
+        if (p.pendingLevelUps > 0) {
+          if (idx >= p.levelUpChoices.length) {
+            onRerollLevelUp(slot);
+          } else {
+            const ch = p.levelUpChoices[idx];
+            if (ch) onChooseLevelUp(slot, ch.id);
+          }
+        } else {
+          if (idx >= p.shopOffers.length) {
+            onRerollShop(slot);
+          } else {
+            const offer = p.shopOffers[idx];
+            if (offer && !offer.purchased) onBuy(slot, offer.uid);
+          }
+        }
+      };
+
+      // P1: WASD + ShiftLeft
+      if (code === 'KeyA') { e.preventDefault(); moveSlot(0, -1); }
+      else if (code === 'KeyD') { e.preventDefault(); moveSlot(0, 1); }
+      else if (code === 'KeyW') { e.preventDefault(); moveSlot(0, -2); }
+      else if (code === 'KeyS') { e.preventDefault(); moveSlot(0, 2); }
+      else if (code === 'ShiftLeft') { e.preventDefault(); confirmSlot(0); }
+      // P2: 2P -> Arrows + ShiftRight | 3-4P -> TFGH + R
+      else if (count === 2) {
+        if (code === 'ArrowLeft') { e.preventDefault(); moveSlot(1, -1); }
+        else if (code === 'ArrowRight') { e.preventDefault(); moveSlot(1, 1); }
+        else if (code === 'ArrowUp') { e.preventDefault(); moveSlot(1, -2); }
+        else if (code === 'ArrowDown') { e.preventDefault(); moveSlot(1, 2); }
+        else if (code === 'ShiftRight') { e.preventDefault(); confirmSlot(1); }
+      } else if (count >= 3) {
+        if (code === 'KeyF') { e.preventDefault(); moveSlot(1, -1); }
+        else if (code === 'KeyH') { e.preventDefault(); moveSlot(1, 1); }
+        else if (code === 'KeyT') { e.preventDefault(); moveSlot(1, -2); }
+        else if (code === 'KeyG') { e.preventDefault(); moveSlot(1, 2); }
+        else if (code === 'KeyR') { e.preventDefault(); confirmSlot(1); }
+        // P3: IJKL + U
+        if (code === 'KeyJ') { e.preventDefault(); moveSlot(2, -1); }
+        else if (code === 'KeyL') { e.preventDefault(); moveSlot(2, 1); }
+        else if (code === 'KeyI') { e.preventDefault(); moveSlot(2, -2); }
+        else if (code === 'KeyK') { e.preventDefault(); moveSlot(2, 2); }
+        else if (code === 'KeyU') { e.preventDefault(); confirmSlot(2); }
+        // P4: Arrows + ShiftRight
+        if (count >= 4) {
+          if (code === 'ArrowLeft') { e.preventDefault(); moveSlot(3, -1); }
+          else if (code === 'ArrowRight') { e.preventDefault(); moveSlot(3, 1); }
+          else if (code === 'ArrowUp') { e.preventDefault(); moveSlot(3, -2); }
+          else if (code === 'ArrowDown') { e.preventDefault(); moveSlot(3, 2); }
+          else if (code === 'ShiftRight') { e.preventDefault(); confirmSlot(3); }
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [count, cursors, snap.players, onBuy, onChooseLevelUp, onRerollLevelUp, onRerollShop]);
 
   const nextWave = snap.wave + 1;
   const dangerDef = DANGER_MAP[snap.danger];
   const isBlobMadness = snap.mode === 'blob_madness';
-  const isNextBoss = isBlobMadness
+  const isMirrorArena = snap.mode === 'mirror_arena';
+  const isJunkyard = snap.mode === 'junkyard';
+  const isGym = snap.mode === 'gym';
+  const isBonusMode = isBlobMadness || isMirrorArena || isJunkyard || isGym;
+  const isNextBoss = isBonusMode
     ? nextWave === snap.maxWaves || (snap.isEndless && nextWave % 10 === 0)
     : nextWave === 10 || nextWave === 20 || (snap.isEndless && nextWave % 10 === 0);
-  const isNextElite = !isBlobMadness && dangerDef.eliteWaves.includes(nextWave);
-  const nextBossName = isBlobMadness ? 'King Blobfish' : dangerDef.bossName;
+  const isNextElite = !isBonusMode && dangerDef.eliteWaves.includes(nextWave);
+  const nextBossName = isBlobMadness
+    ? 'King Blobfish'
+    : isMirrorArena
+      ? 'The Prism Sovereign'
+      : isJunkyard
+        ? 'The Old Mech'
+        : isGym
+          ? 'Big Al'
+          : dangerDef.bossName;
   const pendingPlayers = snap.players.filter((p) => p.pendingLevelUps > 0);
-  const visiblePlayers = useTabs
-    ? [snap.players[selectedTab] ?? snap.players[0]]
-    : snap.players;
+  const isCompactFour = count >= 3;
 
   return (
-    <div className="fixed inset-0 z-30 flex flex-col p-2.5 sm:p-4 bg-[#0f1115]/96 backdrop-blur-sm overflow-y-auto melon-scroll">
-      <div className="w-full max-w-[1540px] mx-auto flex flex-col gap-3 flex-1 min-h-0">
-        {/* Shared Brotato-Style Top Bar — Non-blocking co-op (no Ready checks!) */}
-        <div className="flex flex-wrap items-center justify-between gap-3 bg-gradient-to-b from-[#1e2228] to-[#171a1f] border border-[#3a404a] rounded-xl px-4 py-2.5 shrink-0 shadow-[0_8px_24px_rgba(0,0,0,0.35)]">
+    <div className="fixed inset-0 z-30 flex flex-col p-2 sm:p-3 bg-[#0f1115]/96 backdrop-blur-sm overflow-y-auto melon-scroll">
+      <div className="w-full max-w-[1620px] mx-auto flex flex-col gap-2.5 flex-1 min-h-0">
+        {/* Shared Brotato-Style Top Bar — Non-blocking co-op (simultaneous 1–4P!) */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5 bg-gradient-to-b from-[#1e2228] to-[#171a1f] border border-[#3a404a] rounded-xl px-4 py-2 shrink-0 shadow-[0_8px_24px_rgba(0,0,0,0.35)]">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <h2 className="font-display font-bold text-xl sm:text-2xl text-[#f3f2ee] whitespace-nowrap">
               Shop · Wave <span className="font-mono-num">{snap.wave}</span> Cleared
@@ -147,10 +231,16 @@ export function SplitShopScreen({
             <span className="text-xs text-[#9ea5b0] font-mono-num">
               {isBlobMadness ? (
                 <span className="text-[#ff87c6] font-bold">Blob Madness</span>
+              ) : isMirrorArena ? (
+                <span className="text-[#8cf5ff] font-bold">Mirror Arena</span>
+              ) : isJunkyard ? (
+                <span className="text-[#f5be41] font-bold">The Junkyard</span>
+              ) : isGym ? (
+                <span className="text-[#ff8a8a] font-bold">The Gym</span>
               ) : (
                 `D${snap.danger} · ${ARENA_CONFIGS[snap.arenaShape].name}`
               )}{' '}
-              · Team Lv {snap.level}
+              {count === 1 ? `· Lv ${snap.players[0]?.level ?? snap.level}` : '· Individual Banks'}
               {isNextBoss && (
                 <span className="ml-2 text-[#ff6478] font-bold">
                   · SOLO BOSS NEXT ({nextBossName})
@@ -159,16 +249,21 @@ export function SplitShopScreen({
               {!isNextBoss && isNextElite && (
                 <span className="ml-2 text-[#f5be41] font-bold">· ELITE NEXT</span>
               )}
+              {snap.inflationMult > 1.005 && (
+                <span
+                  className="ml-2 text-[#fbbf24] font-bold"
+                  title="Shop item & weapon prices inflate each wave; reroll cost never inflates"
+                >
+                  · Inflation +{Math.round((snap.inflationMult - 1) * 100)}%
+                </span>
+              )}
             </span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
             {pendingPlayers.length > 0 && (
-              <button
-                onClick={() => {
-                  if (useTabs) setSelectedTab(pendingPlayers[0].slot);
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#2e2313] border border-[#f5be41]/60 text-[#ffe191] text-xs font-semibold cursor-pointer"
+              <div
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#2e2313] border border-[#f5be41]/60 text-[#ffe191] text-xs font-semibold"
                 title="Unpicked level-ups stay queued for the next shop if you start early"
               >
                 <Sparkles size={13} />
@@ -176,16 +271,20 @@ export function SplitShopScreen({
                   {pendingPlayers.map((pl) => `${pl.label} LV×${pl.pendingLevelUps}`).join(' · ')}
                   <span className="opacity-75 ml-1">(queues if skipped)</span>
                 </span>
-              </button>
+              </div>
             )}
 
-            <div className="inline-flex items-center gap-1.5 font-mono-num text-xl font-bold text-[#f5be41] px-3 py-1 rounded-lg bg-[#111317] border border-[#363c46]">
-              <Sprout size={18} />
-              {snap.seeds}
-              {snap.bagSeeds > 0 && (
-                <span className="text-xs text-[#d6c28f] ml-1">+{snap.bagSeeds} bag</span>
-              )}
-            </div>
+            {count === 1 && (
+              <div className="inline-flex items-center gap-1.5 font-mono-num text-xl font-bold text-[#f5be41] px-3 py-1 rounded-lg bg-[#111317] border border-[#363c46]">
+                <Sprout size={18} />
+                {snap.players[0]?.seeds ?? snap.seeds}
+                {(snap.players[0]?.bagSeeds ?? snap.bagSeeds) > 0 && (
+                  <span className="text-xs text-[#d6c28f] ml-1">
+                    +{snap.players[0]?.bagSeeds ?? snap.bagSeeds} bag
+                  </span>
+                )}
+              </div>
+            )}
 
             <button
               onClick={onNextWave}
@@ -197,72 +296,35 @@ export function SplitShopScreen({
           </div>
         </div>
 
-        {/* 3–4 Player Quick Tab Switcher (keeps cards huge & detailed!) */}
-        {useTabs && (
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 shrink-0">
-            {snap.players.map((pl) => {
-              const active = selectedTab === pl.slot;
-              const plChar = CHARACTER_MAP[pl.characterId];
-              const owesLv = pl.pendingLevelUps > 0;
-              return (
-                <button
-                  key={pl.slot}
-                  onClick={() => setSelectedTab(pl.slot)}
-                  className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border-2 transition-all cursor-pointer text-left ${
-                    active ? 'bg-[#252a33]' : 'bg-[#171a1f] hover:bg-[#1e232a]'
-                  }`}
-                  style={{
-                    borderColor: active ? pl.color : owesLv ? '#f5be41' : '#2d323a',
-                  }}
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <MelonPortrait characterId={pl.characterId} size={32} />
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 text-xs font-bold leading-tight">
-                        <span className="font-mono-num" style={{ color: pl.color }}>
-                          {pl.label}
-                        </span>
-                        <span className="text-[#f3f2ee] truncate">{plChar.name}</span>
-                      </div>
-                      <div className="text-[10px] font-mono-num text-[#9ea5b0]">
-                        {plChar.isArchitect && pl.architectTurret
-                          ? `Turret Lv ${pl.architectTurret.level} · HP ${pl.maxHp}`
-                          : `${pl.weapons.length}/${pl.maxWeapons} wpn · HP ${pl.maxHp}`}
-                      </div>
-                    </div>
-                  </div>
-                  {owesLv && (
-                    <span className="px-1.5 py-0.5 rounded bg-[#f5be41] text-[#1a1408] text-[10px] font-mono-num font-bold shrink-0">
-                      LV×{pl.pendingLevelUps}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        {/* Active Player Panels */}
+        {/* Simultaneous Active Player Panels (1P wide | 2P side-by-side | 3–4P 2×2 grid!) */}
         <div
-          className={`grid gap-3 flex-1 min-h-0 ${
-            count === 2 ? 'grid-cols-1 xl:grid-cols-2' : 'grid-cols-1'
+          className={`grid gap-2.5 flex-1 min-h-0 ${
+            count >= 2 ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1'
           }`}
         >
-          {visiblePlayers.map((p) => (
-            <PlayerShopPanel
-              key={p.slot}
-              p={p}
-              seeds={snap.seeds}
-              isSplitTwo={count === 2}
-              onChooseLevelUp={onChooseLevelUp}
-              onRerollLevelUp={onRerollLevelUp}
-              onBuy={onBuy}
-              onToggleLock={onToggleLock}
-              onRerollShop={onRerollShop}
-              onCombine={onCombine}
-              onSell={onSell}
-            />
-          ))}
+          {snap.players.map((p) => {
+            const binding = getPlayerBinding(p.slot, count as 1 | 2 | 3 | 4);
+            return (
+              <PlayerShopPanel
+                key={p.slot}
+                p={p}
+                seeds={p.seeds}
+                isSplitTwo={count === 2}
+                isCompactFour={isCompactFour}
+                cursorIdx={cursors[p.slot]}
+                moveKeysLabel={binding.moveKeys}
+                confirmKeyLabel={binding.dashKey}
+                onChooseLevelUp={onChooseLevelUp}
+                onRerollLevelUp={onRerollLevelUp}
+                onBuy={onBuy}
+                onToggleLock={onToggleLock}
+                onToggleBan={onToggleBan}
+                onRerollShop={onRerollShop}
+                onCombine={onCombine}
+                onSell={onSell}
+              />
+            );
+          })}
         </div>
       </div>
     </div>
@@ -273,10 +335,15 @@ interface PlayerShopPanelProps {
   p: PlayerHudSnapshot;
   seeds: number;
   isSplitTwo: boolean;
+  isCompactFour: boolean;
+  cursorIdx: number;
+  moveKeysLabel: string;
+  confirmKeyLabel: string;
   onChooseLevelUp: (slot: PlayerSlotIndex, choiceId: string) => void;
   onRerollLevelUp: (slot: PlayerSlotIndex) => void;
   onBuy: (slot: PlayerSlotIndex, offerUid: string) => void;
   onToggleLock: (slot: PlayerSlotIndex, offerUid: string) => void;
+  onToggleBan: (slot: PlayerSlotIndex, offerUid: string) => void;
   onRerollShop: (slot: PlayerSlotIndex) => void;
   onCombine: (slot: PlayerSlotIndex, weaponUid: string) => void;
   onSell: (slot: PlayerSlotIndex, weaponUid: string) => void;
@@ -286,10 +353,15 @@ function PlayerShopPanel({
   p,
   seeds,
   isSplitTwo,
+  isCompactFour,
+  cursorIdx,
+  moveKeysLabel,
+  confirmKeyLabel,
   onChooseLevelUp,
   onRerollLevelUp,
   onBuy,
   onToggleLock,
+  onToggleBan,
   onRerollShop,
   onCombine,
   onSell,
@@ -317,7 +389,10 @@ function PlayerShopPanel({
   const ownedStructures = Object.entries(p.structures).filter(([, qty]) => qty > 0);
   const totalStructures = ownedStructures.reduce((acc, [, q]) => acc + q, 0);
   const structureCap = 6 + (charDef.extraStructureCap ?? 0);
-  const useWideSidebar = !isSplitTwo;
+  const useWideSidebar = !isSplitTwo && !isCompactFour;
+  const rerollFocused = isLevelUp
+    ? cursorIdx === p.levelUpChoices.length
+    : cursorIdx === p.shopOffers.length;
 
   return (
     <div
@@ -362,6 +437,19 @@ function PlayerShopPanel({
         </div>
 
         <div className="flex items-center gap-2">
+          <div className="inline-flex items-center gap-1.5 font-mono-num text-sm font-bold text-[#f5be41] px-2.5 py-1 rounded-lg bg-[#0d0f13] border border-[#363c46]">
+            <Sprout size={14} />
+            {p.seeds}
+            {p.bagSeeds > 0 && (
+              <span className="text-[10px] text-[#d6c28f]">+{p.bagSeeds}</span>
+            )}
+          </div>
+          <span className="text-[11px] font-mono-num font-bold text-[#8cf56c] px-2 py-1 rounded-lg bg-[#0d0f13] border border-[#2c313a]">
+            LV {p.level}
+          </span>
+          <span className="hidden sm:inline text-[10px] font-mono-num text-[#8f96a0]">
+            {moveKeysLabel} · {confirmKeyLabel}
+          </span>
           {!isLevelUp && (
             <button
               onClick={() => onRerollShop(p.slot)}
@@ -371,6 +459,9 @@ function PlayerShopPanel({
                   ? 'bg-[#252a33] border-[#454d59] text-[#f3f2ee] hover:bg-[#313844] cursor-pointer'
                   : 'bg-[#17191d] border-[#292d35] text-[#5e6673] cursor-not-allowed'
               }`}
+              style={{
+                boxShadow: rerollFocused ? `0 0 0 2px ${p.color}` : undefined,
+              }}
             >
               <RefreshCw size={13} />
               Reroll ({p.shopRerollCost})
@@ -425,6 +516,9 @@ function PlayerShopPanel({
                       ? 'bg-[#252a33] border-[#f5be41]/60 text-[#fff3cf] hover:bg-[#333945] cursor-pointer'
                       : 'bg-[#1a1c20] border-[#2e323a] text-[#666e7a] cursor-not-allowed'
                   }`}
+                  style={{
+                    boxShadow: rerollFocused ? `0 0 0 2px ${p.color}` : undefined,
+                  }}
                 >
                   <RefreshCw size={12} />
                   Reroll ({p.levelUpRerollCost})
@@ -432,8 +526,9 @@ function PlayerShopPanel({
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {p.levelUpChoices.map((ch) => {
+                {p.levelUpChoices.map((ch, idx) => {
                   const tc = TIER_COLORS[ch.tier];
+                  const isFocused = cursorIdx === idx;
                   return (
                     <button
                       key={ch.id}
@@ -441,7 +536,8 @@ function PlayerShopPanel({
                       className="rounded-xl border-2 text-left transition-all hover:scale-[1.015] active:scale-[0.99] cursor-pointer overflow-hidden shadow-lg"
                       style={{
                         backgroundColor: tc.cardBg,
-                        borderColor: ch.isTurretUpgrade ? '#47c8ff' : tc.border,
+                        borderColor: isFocused ? p.color : ch.isTurretUpgrade ? '#47c8ff' : tc.border,
+                        boxShadow: isFocused ? `0 0 0 2px ${p.color}` : undefined,
                       }}
                     >
                       <div
@@ -473,9 +569,12 @@ function PlayerShopPanel({
                   {isArchitect
                     ? 'Architect Custom Shop — Exclusive Mega-Turret Modules Only'
                     : charDef.maxWeapons === 0
-                      ? 'Items & Structures Only — Juice Bomber cannot equip weapons'
+                      ? `Items & Structures Only — ${charDef.name} cannot equip weapons`
                       : 'T1 Gray · T2 Light Blue · T3 Purple · T4 Red (Scaling Only)'}
                 </span>
+                  <span className="font-mono-num text-[#d5dce6]">
+                    Bans: {p.bannedIds.length}/5
+                  </span>
                 {p.shopOffers.some((o) => o.locked && !o.purchased) && (
                   <span className="text-[#f5be41] font-semibold inline-flex items-center gap-1">
                     <Lock size={12} /> Locked offers carry over
@@ -484,8 +583,9 @@ function PlayerShopPanel({
               </div>
 
               {/* Giant Detailed Full-Rarity-Background Cards */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {p.shopOffers.map((offer) => {
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                {p.shopOffers.map((offer, offerIdx) => {
+                  const isFocused = cursorIdx === offerIdx;
                   if (offer.purchased) {
                     return (
                       <div
@@ -537,14 +637,20 @@ function PlayerShopPanel({
                       className="rounded-xl border-2 flex flex-col justify-between overflow-hidden shadow-[0_10px_24px_rgba(0,0,0,0.38)]"
                       style={{
                         backgroundColor: tc.cardBg,
-                        borderColor: offer.locked
-                          ? '#f5be41'
-                          : isArchMod
-                            ? '#47c8ff'
-                            : isStruct
-                              ? '#f2b14b'
-                              : tc.border,
-                        boxShadow: offer.locked ? '0 0 0 2px rgba(245,190,65,0.45)' : undefined,
+                        borderColor: isFocused
+                          ? p.color
+                          : offer.locked
+                            ? '#f5be41'
+                            : isArchMod
+                              ? '#47c8ff'
+                              : isStruct
+                                ? '#f2b14b'
+                                : tc.border,
+                        boxShadow: isFocused
+                          ? `0 0 0 2px ${p.color}`
+                          : offer.locked
+                            ? '0 0 0 2px rgba(245,190,65,0.45)'
+                            : undefined,
                       }}
                     >
                       {/* Rarity Banner Header with Lock Toggle */}
@@ -568,27 +674,50 @@ function PlayerShopPanel({
                           </span>
                         </div>
 
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onToggleLock(p.slot, offer.uid);
-                          }}
-                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold border transition-colors cursor-pointer shrink-0 ${
-                            offer.locked
-                              ? 'bg-[#f5be41] border-[#ffe399] text-[#1a1408]'
-                              : 'bg-black/30 border-white/25 text-white hover:bg-black/45'
-                          }`}
-                          aria-pressed={offer.locked}
-                          title={
-                            offer.locked
-                              ? 'Unlock item'
-                              : 'Lock item to keep across rerolls & next wave'
-                          }
-                        >
-                          {offer.locked ? <Lock size={11} /> : <Unlock size={11} />}
-                          {offer.locked ? 'Locked' : 'Lock'}
-                        </button>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onToggleBan(p.slot, offer.uid);
+                            }}
+                            disabled={p.bannedIds.length >= 5}
+                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold border transition-colors shrink-0 ${
+                              p.bannedIds.length >= 5
+                                ? 'bg-black/20 border-white/10 text-white/30 cursor-not-allowed'
+                                : 'bg-black/30 border-[#f46868]/45 text-[#ff9aa6] hover:bg-[#4f1724] cursor-pointer'
+                            }`}
+                            title={
+                              p.bannedIds.length >= 5
+                                ? 'All 5 bans used for this run'
+                                : 'Ban this item/weapon for the rest of the run (5 max)'
+                            }
+                          >
+                            <Ban size={10} />
+                            Ban
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onToggleLock(p.slot, offer.uid);
+                            }}
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold border transition-colors cursor-pointer shrink-0 ${
+                              offer.locked
+                                ? 'bg-[#f5be41] border-[#ffe399] text-[#1a1408]'
+                                : 'bg-black/30 border-white/25 text-white hover:bg-black/45'
+                            }`}
+                            aria-pressed={offer.locked}
+                            title={
+                              offer.locked
+                                ? 'Unlock item'
+                                : 'Lock item to keep across rerolls & next wave'
+                            }
+                          >
+                            {offer.locked ? <Lock size={11} /> : <Unlock size={11} />}
+                            {offer.locked ? 'Locked' : 'Lock'}
+                          </button>
+                        </div>
                       </div>
 
                       {/* Card Body */}
@@ -649,11 +778,11 @@ function PlayerShopPanel({
                             ) : aDef ? (
                               <div className="mt-1 text-xs font-bold text-[#8fe2ff]">
                                 {aDef.shortDesc}
-                                {archOwnedQty > 0 && (
+                                {archOwnedQty > 0 || aDef.maxCount ? (
                                   <span className="ml-2 font-mono-num text-white/85">
-                                    (Installed: {archOwnedQty})
+                                    (Installed: {archOwnedQty}{aDef.maxCount ? `/${aDef.maxCount}` : ''})
                                   </span>
-                                )}
+                                ) : null}
                               </div>
                             ) : (
                               <div className="mt-1 text-xs font-bold text-[#ffe599]">
@@ -958,7 +1087,7 @@ function PlayerShopPanel({
               ) : (
                 <div className="text-[11px] text-[#8f96a0] leading-snug">
                   Equip 2+ matching weapons: Melon, Seed, Splash, Blade, Heavy, Frost, Engineering,
-                  Arcane, Mechanical, Fire, or Shadow.
+                  Arcane, Mechanical, Fire, Shadow, or ???.
                 </div>
               )}
             </div>
@@ -1085,47 +1214,58 @@ function PlayerShopPanel({
             </div>
           )}
 
-          {/* Expanded Key Stats (includes 5 new Turn 4 stats) */}
+          {/* Expanded Key Stats with Rich Hover Explanations */}
           <div className="bg-[#121418] border border-[#2c313a] rounded-xl p-3">
-            <div className="text-xs font-bold text-[#e6eaf0] mb-2">Stats</div>
+            <div className="flex items-center justify-between text-xs font-bold text-[#e6eaf0] mb-2">
+              <span>Stats</span>
+              <span className="text-[10px] font-normal text-[#8f96a0]">Hover any stat to explain</span>
+            </div>
             <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] font-mono-num">
-              <StatMini label="Max HP" value={`${p.maxHp}`} accent="#ff7d8d" />
-              <StatMini label="Armor" value={`${p.stats.armor}`} accent="#8fd3ff" />
+              <StatMini label="Max HP" value={`${p.maxHp}`} accent="#ff7d8d" tooltipKey="maxHp" />
+              <StatMini label="Armor" value={`${p.stats.armor}`} accent="#8fd3ff" tooltipKey="armor" />
               <StatMini
                 label="Dmg %"
                 value={`${p.stats.damagePct >= 0 ? '+' : ''}${p.stats.damagePct}%`}
+                tooltipKey="damagePct"
               />
               <StatMini
                 label="Atk Spd"
                 value={`${p.stats.attackSpeedPct >= 0 ? '+' : ''}${p.stats.attackSpeedPct}%`}
+                tooltipKey="attackSpeedPct"
               />
-              <StatMini label="Crit" value={`${p.stats.critChance}%`} accent="#ffd166" />
+              <StatMini label="Crit" value={`${p.stats.critChance}%`} accent="#ffd166" tooltipKey="critChance" />
               <StatMini
                 label="Speed"
                 value={`${p.stats.moveSpeedPct >= 0 ? '+' : ''}${p.stats.moveSpeedPct}%`}
+                tooltipKey="moveSpeedPct"
               />
-              <StatMini label="Melee" value={`${p.stats.meleeDmg}`} />
-              <StatMini label="Ranged" value={`${p.stats.rangedDmg}`} />
-              <StatMini label="Elem" value={`${p.stats.elementalDmg}`} accent="#66d4ff" />
-              <StatMini label="AoE" value={`+${p.stats.aoeBonusPct}%`} accent="#9ee6ff" />
-              <StatMini label="Regen" value={`${p.stats.hpRegen}/s`} accent="#7ce85b" />
-              <StatMini label="LifeStl" value={`${p.stats.lifeSteal}%`} accent="#ff738a" />
-              <StatMini label="Luck" value={`${p.stats.luck}%`} accent="#c385ff" />
-              <StatMini label="Harvest" value={`${p.stats.harvest}`} accent="#f5be41" />
-              <StatMini label="Dodge" value={`${p.stats.dodge}%`} accent="#9be4ff" />
-              <StatMini label="Thorns" value={`${p.stats.thorns}`} accent="#ff9e66" />
+              <StatMini label="Melee" value={`${p.stats.meleeDmg}`} tooltipKey="meleeDmg" />
+              <StatMini label="Ranged" value={`${p.stats.rangedDmg}`} tooltipKey="rangedDmg" />
+              <StatMini label="Elem" value={`${p.stats.elementalDmg}`} accent="#66d4ff" tooltipKey="elementalDmg" />
+              <StatMini label="AoE" value={`+${p.stats.aoeBonusPct}%`} accent="#9ee6ff" tooltipKey="aoeBonusPct" />
+              <StatMini label="Regen" value={`${p.stats.hpRegen}/s`} accent="#7ce85b" tooltipKey="hpRegen" />
+              <StatMini label="LifeStl" value={`${p.stats.lifeSteal}%`} accent="#ff738a" tooltipKey="lifeSteal" />
+              <StatMini label="Luck" value={`${p.stats.luck}%`} accent="#c385ff" tooltipKey="luck" />
+              <StatMini label="Harvest" value={`${p.stats.harvest}`} accent="#f5be41" tooltipKey="harvest" />
+              <StatMini label="Dodge" value={`${p.stats.dodge}%`} accent="#9be4ff" tooltipKey="dodge" />
+              <StatMini label="Thorns" value={`${p.stats.thorns}`} accent="#ff9e66" tooltipKey="thorns" />
               <StatMini
                 label="Dash CD"
                 value={`${p.stats.dashCooldownPct >= 0 ? '+' : ''}${p.stats.dashCooldownPct}%`}
                 accent="#7ce85b"
+                tooltipKey="dashCooldownPct"
               />
               <StatMini
                 label="Healing"
                 value={`${p.stats.healingBonusPct >= 0 ? '+' : ''}${p.stats.healingBonusPct}%`}
                 accent="#7cf5a2"
+                tooltipKey="healingBonusPct"
               />
-              <StatMini label="Curse" value={`${p.stats.curse}`} accent="#d58cff" />
-              <StatMini label="Shield" value={`${p.shieldHp}`} accent="#b7d8ff" />
+              <StatMini label="Curse" value={`${p.stats.curse}`} accent="#d58cff" tooltipKey="curse" />
+              <StatMini label="Shield" value={`${p.shieldHp}`} accent="#b7d8ff" tooltipKey="shield" />
+              {charDef.isTrickster && (
+                <StatMini label="Confusion" value={`${p.stats.confusion}%`} accent="#f472b6" tooltipKey="confusion" />
+              )}
             </div>
           </div>
         </div>
@@ -1144,13 +1284,39 @@ function StatCell({ label, value, sub }: { label: string; value: string; sub: st
   );
 }
 
-function StatMini({ label, value, accent }: { label: string; value: string; accent?: string }) {
+function StatMini({
+  label,
+  value,
+  accent,
+  tooltipKey,
+}: {
+  label: string;
+  value: string;
+  accent?: string;
+  tooltipKey?: string;
+}) {
+  const tip = tooltipKey ? STAT_TOOLTIPS[tooltipKey] : undefined;
   return (
-    <div className="flex items-center justify-between gap-1 text-[#9ea5b0]">
-      <span>{label}</span>
+    <div
+      className={`relative group flex items-center justify-between gap-1 text-[#9ea5b0] rounded px-1 -mx-1 transition-colors ${
+        tip ? 'hover:bg-white/6 cursor-help' : ''
+      }`}
+    >
+      <span className={tip ? 'underline decoration-dotted decoration-white/25 underline-offset-2' : ''}>
+        {label}
+      </span>
       <span className="font-bold" style={{ color: accent ?? '#e9ecf0' }}>
         {value}
       </span>
+      {tip && (
+        <div
+          role="tooltip"
+          className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-100 absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 w-52 z-50 rounded-lg bg-[#0d1014] border border-[#f5be41]/60 p-2 shadow-2xl text-left font-sans"
+        >
+          <div className="text-[11px] font-bold text-[#ffe082] leading-tight">{tip.title}</div>
+          <div className="text-[10px] text-[#d5dce6] leading-snug mt-0.5">{tip.desc}</div>
+        </div>
+      )}
     </div>
   );
 }

@@ -6,10 +6,14 @@ import {
   ArchitectTurretState,
   ArenaObstacle,
   ArenaShape,
+  BossArchetypeDef,
+  BossArchetypeId,
   CharacterDef,
   CharacterId,
   DangerDef,
   DangerLevel,
+  FunAbilityDef,
+  FunAbilityId,
   PassiveItemDef,
   PlayerBindingInfo,
   PlayerStats,
@@ -25,8 +29,67 @@ import {
 
 export const MAX_WAVES = 20;
 export const BLOB_MADNESS_WAVES = 10;
+export const MIRROR_ARENA_WAVES = 10;
+export const JUNKYARD_WAVES = 10;
+export const GYM_WAVES = 10;
+export const BOSS_RUSH_WAVES = 11;
+export const VS_MAX_ROUNDS = 5;
+export const SHOP_BAN_LIMIT = 5;
 export const ARENA_PADDING = 38;
 export const PLAYER_IMAGE_SRC = '/assets/aistudio/image_c32dfd70.png';
+
+/** Wave bounty for Boss Rush W1..W10: 500, 600, 700 ... 1400 Seeds per player! */
+export function getBossRushReward(wave: number): number {
+  return 400 + Math.max(1, wave) * 100;
+}
+
+/** Unified Boss Registry powering both Boss Rush (W1-W11) and The Final Melon's random morphs! */
+export const BOSS_ARCHETYPES: BossArchetypeDef[] = [
+  { id: 'melon_monarch', name: 'Melon Monarch', radius: 50, hpMult: 260, speed: 88, accentColor: '#7ce85b', signature: 'Dash Charge · Radial Burst · Laser Sweep', musicTrack: 'boss', dangerOrigin: 0 },
+  { id: 'bramble_king', name: 'Bramble King', radius: 52, hpMult: 260, speed: 92, accentColor: '#4ade80', signature: 'Vine Barrage · Bouncing Orbs · Thorn Slam', musicTrack: 'boss', dangerOrigin: 1 },
+  { id: 'cinder_sovereign', name: 'Cinder Sovereign', radius: 54, hpMult: 260, speed: 95, accentColor: '#fb923c', signature: 'Fire Nova · Mortar Rain · Twin Dash', musicTrack: 'boss', dangerOrigin: 2 },
+  { id: 'storm_conductor', name: 'Storm Conductor', radius: 54, hpMult: 260, speed: 100, accentColor: '#facc15', signature: 'Blink Dash · Laser Sweep · Shockwave Rings', musicTrack: 'boss', dangerOrigin: 3 },
+  { id: 'eclipse_warden', name: 'Eclipse Warden', radius: 56, hpMult: 260, speed: 104, accentColor: '#38bdf8', signature: 'Shadow Blink · Bouncing Orbs · Cross Lasers', musicTrack: 'boss', dangerOrigin: 4 },
+  { id: 'abyssal_apex', name: 'Abyssal Apex Melon', radius: 60, hpMult: 260, speed: 108, accentColor: '#c084fc', signature: 'All Attacks · Void Volleys · Cataclysm Ring', musicTrack: 'boss', dangerOrigin: 5 },
+  { id: 'king_blobfish', name: 'King Blobfish', radius: 72, hpMult: 220, speed: 82, accentColor: '#ff7eb6', signature: 'Belly Slam · Slime Volley · Bubble Rings', musicTrack: 'boss', modeOrigin: 'blob_madness' },
+  { id: 'prism_sovereign', name: 'The Prism Sovereign', radius: 60, hpMult: 230, speed: 94, accentColor: '#7dd3fc', signature: 'Prism Laser · Mirror Decoys · Shard Nova', musicTrack: 'boss', modeOrigin: 'mirror_arena' },
+  { id: 'old_mech', name: 'The Old Mech', radius: 78, hpMult: 250, speed: 80, accentColor: '#f59e0b', signature: 'Homing Missiles · Grab & Throw · Rocket Leap', musicTrack: 'boss', modeOrigin: 'junkyard' },
+  { id: 'big_al', name: 'Big Al', radius: 76, hpMult: 240, speed: 86, accentColor: '#ef4444', signature: 'Barbell Slam · Protein Rage · Dumbbell Throw', musicTrack: 'big_al', modeOrigin: 'gym' },
+  { id: 'chrono_rind', name: 'Chrono-Rind Sovereign', radius: 82, hpMult: 310, speed: 92, accentColor: '#ffd166', signature: 'Gravity Collapse · Time-Echo Replay · Arena Divide', musicTrack: 'chrono_rind', modeOrigin: 'boss_rush' },
+];
+
+export const BOSS_ARCHETYPE_MAP: Record<BossArchetypeId, BossArchetypeDef> = Object.fromEntries(
+  BOSS_ARCHETYPES.map((b) => [b.id, b])
+) as Record<BossArchetypeId, BossArchetypeDef>;
+
+export const CLASSIC_BOSS_IDS: BossArchetypeId[] = [
+  'melon_monarch',
+  'bramble_king',
+  'cinder_sovereign',
+  'storm_conductor',
+  'eclipse_warden',
+  'abyssal_apex',
+  'king_blobfish',
+  'prism_sovereign',
+  'old_mech',
+  'big_al',
+];
+
+export const BOSS_RUSH_ORDER: BossArchetypeId[] = [
+  ...CLASSIC_BOSS_IDS,
+  'chrono_rind',
+];
+
+// Smooth exponential-feeling inflation: very gentle early, steep late (~3.0x by Wave 20!)
+// W1: 1.00x | W5: 1.12x | W10: 1.48x | W15: 2.10x | W20: 3.00x
+export function getShopInflationMult(wave: number): number {
+  const w = Math.max(1, wave - 1);
+  return Number((1 + 0.0055 * w * w + 0.001 * w).toFixed(3));
+}
+
+export function getInflatedPrice(basePrice: number, wave: number, charPriceMult = 1): number {
+  return Math.max(1, Math.round(basePrice * getShopInflationMult(wave) * charPriceMult));
+}
 
 // TURN 5 GLOBAL BALANCE CONSTANTS
 export const BASE_STARTING_HP = 14;         // 75% less starting HP (down from 55)
@@ -85,6 +148,104 @@ export const ARENA_CONFIGS: Record<
     ],
     desc: 'Massive cedar planter boxes overflowing with ferns & berries.',
   },
+  mirror_maze: {
+    name: 'Mirror Arena',
+    width: 2120,
+    height: 1320,
+    // Dense interconnected glass labyrinth with ~145px navigable corridors & infinite live reflections
+    obstacles: [
+      // Outer corridor ring connected at L-corners
+      { x: 200, y: 170, w: 320, h: 26 },
+      { x: 200, y: 170, w: 26, h: 310 },
+      { x: 200, y: 840, w: 26, h: 310 },
+      { x: 200, y: 1124, w: 320, h: 26 },
+      { x: 1600, y: 170, w: 320, h: 26 },
+      { x: 1894, y: 170, w: 26, h: 310 },
+      { x: 1894, y: 840, w: 26, h: 310 },
+      { x: 1600, y: 1124, w: 320, h: 26 },
+      // Top & bottom maze T-junction walls
+      { x: 700, y: 170, w: 270, h: 26 },
+      { x: 822, y: 170, w: 26, h: 175 },
+      { x: 1150, y: 170, w: 270, h: 26 },
+      { x: 1272, y: 170, w: 26, h: 175 },
+      { x: 700, y: 1124, w: 270, h: 26 },
+      { x: 822, y: 975, w: 26, h: 175 },
+      { x: 1150, y: 1124, w: 270, h: 26 },
+      { x: 1272, y: 975, w: 26, h: 175 },
+      // Left & right interlocking baffles
+      { x: 420, y: 360, w: 26, h: 260 },
+      { x: 420, y: 594, w: 180, h: 26 },
+      { x: 420, y: 740, w: 180, h: 26 },
+      { x: 420, y: 740, w: 26, h: 230 },
+      { x: 1674, y: 360, w: 26, h: 260 },
+      { x: 1520, y: 594, w: 180, h: 26 },
+      { x: 1520, y: 740, w: 180, h: 26 },
+      { x: 1674, y: 740, w: 26, h: 230 },
+      // Inner Hall of Mirrors connected chamber with 4 narrow sightlines
+      { x: 640, y: 400, w: 260, h: 26 },
+      { x: 640, y: 400, w: 26, h: 185 },
+      { x: 1220, y: 400, w: 260, h: 26 },
+      { x: 1454, y: 400, w: 26, h: 185 },
+      { x: 640, y: 735, w: 26, h: 185 },
+      { x: 640, y: 894, w: 260, h: 26 },
+      { x: 1454, y: 735, w: 26, h: 185 },
+      { x: 1220, y: 894, w: 260, h: 26 },
+      // Central prism divider cross
+      { x: 930, y: 580, w: 260, h: 24 },
+      { x: 1048, y: 500, w: 24, h: 320 },
+    ],
+    desc: 'Connected labyrinth of mirror walls & dozens of disorienting moving reflections.',
+  },
+  junkyard: {
+    name: 'The Junkyard',
+    width: 1920,
+    height: 1160,
+    obstacles: [
+      // Scrap piles (drawn as detailed gears, microwaves, vacuums & CRT stacks)
+      { x: 340, y: 270, w: 150, h: 110 },
+      { x: 1430, y: 780, w: 150, h: 110 },
+    ],
+    desc: 'Rusted scrap arena packed with giant gear piles, microwaves & old vacuums.',
+  },
+  gym: {
+    name: 'The Gym',
+    width: 1960,
+    height: 1180,
+    obstacles: [
+      // Four detailed gym equipment stations (treadmill bank, squat rack, bench press, dumbbell rack)
+      { x: 310, y: 245, w: 185, h: 105 },
+      { x: 1465, y: 245, w: 185, h: 105 },
+      { x: 310, y: 830, w: 185, h: 105 },
+      { x: 1465, y: 830, w: 185, h: 105 },
+    ],
+    desc: 'Rubberized lifting floor stocked with treadmills, squat racks, dumbbells & bench presses.',
+  },
+  colosseum: {
+    name: 'Grand Colosseum',
+    width: 3200,
+    height: 2200,
+    circular: true,
+    obstacles: [
+      { x: 960, y: 740, w: 96, h: 96 },
+      { x: 2144, y: 740, w: 96, h: 96 },
+      { x: 960, y: 1364, w: 96, h: 96 },
+      { x: 2144, y: 1364, w: 96, h: 96 },
+    ],
+    desc: 'Massive sand-pit PvP Colosseum with four marble pillars and roaring banners.',
+  },
+  boss_rush: {
+    name: 'Sanctum of Sovereigns',
+    width: 1760,
+    height: 1180,
+    circular: true,
+    obstacles: [
+      { x: 460, y: 340, w: 74, h: 74 },
+      { x: 1226, y: 340, w: 74, h: 74 },
+      { x: 460, y: 766, w: 74, h: 74 },
+      { x: 1226, y: 766, w: 74, h: 74 },
+    ],
+    desc: 'Gilded boss-gauntlet colosseum hosting all 10 classic bosses plus the Chrono-Rind Sovereign.',
+  },
 };
 
 export const PLAYER_BINDINGS: PlayerBindingInfo[] = [
@@ -93,6 +254,100 @@ export const PLAYER_BINDINGS: PlayerBindingInfo[] = [
   { slot: 2, label: 'P3', moveKeys: 'IJKL', dashKey: 'U', color: '#f5be41' },
   { slot: 3, label: 'P4', moveKeys: 'Arrows', dashKey: 'R-Shift', color: '#ff738a' },
 ];
+
+export function getPlayerBinding(slot: 0 | 1 | 2 | 3, playerCount: 1 | 2 | 3 | 4): PlayerBindingInfo {
+  if (playerCount === 2 && slot === 1) {
+    return { slot: 1, label: 'P2', moveKeys: 'Arrows', dashKey: 'R-Shift', color: '#66c4ff' };
+  }
+  return PLAYER_BINDINGS[slot];
+}
+
+export const STAT_TOOLTIPS: Record<string, { title: string; desc: string }> = {
+  maxHp: {
+    title: 'Max HP',
+    desc: 'Maximum health before you are knocked out. Positive Max HP bonuses are scaled by -25%.',
+  },
+  armor: {
+    title: 'Armor',
+    desc: 'Reduces incoming damage from every hit. Higher Armor also scales items like Rind Reactor.',
+  },
+  damagePct: {
+    title: 'Damage %',
+    desc: 'Multiplies damage from all weapons, trails, turrets, bombs, and mech attacks.',
+  },
+  attackSpeedPct: {
+    title: 'Attack Speed',
+    desc: 'Makes weapons fire, swing, and punch faster. Negative values slow down attacks.',
+  },
+  critChance: {
+    title: 'Crit Chance',
+    desc: 'Chance for any hit to deal massive critical damage (default ~1.7×–2× depending on weapon).',
+  },
+  moveSpeedPct: {
+    title: 'Move Speed',
+    desc: 'Increases how fast your cat runs across the arena. Reaching +60% in a run unlocks Hypersonic!',
+  },
+  meleeDmg: {
+    title: 'Melee Damage',
+    desc: 'Adds flat damage to melee blades, hammers, whips, and The New Mech’s right-arm punch.',
+  },
+  rangedDmg: {
+    title: 'Ranged Damage',
+    desc: 'Adds flat damage to guns, projectiles, Volleyball, and The New Mech’s left-arm cannon.',
+  },
+  elementalDmg: {
+    title: 'Elemental Damage',
+    desc: 'Adds flat damage to frost, fire, arcane, shadow, burns, and Hypersonic’s flame trail.',
+  },
+  aoeBonusPct: {
+    title: 'AoE Size',
+    desc: 'Expands splash radius, blast zones, shockwaves, trails, and bomb explosions.',
+  },
+  hpRegen: {
+    title: 'HP Regen',
+    desc: 'Passively restores health every second while alive. Boosted by Healing Bonus.',
+  },
+  lifeSteal: {
+    title: 'Life Steal',
+    desc: 'Chance on hitting enemies to heal 1 HP. Boosted by Healing Bonus.',
+  },
+  luck: {
+    title: 'Luck',
+    desc: 'Improves chances of higher-tier shop items, level-ups, and bonus crates. Scaled by -60%.',
+  },
+  harvest: {
+    title: 'Harvest',
+    desc: 'Grants bonus Seeds and XP automatically at the end of every wave.',
+  },
+  dodge: {
+    title: 'Dodge',
+    desc: 'Percent chance to completely evade an incoming attack (capped at 75%).',
+  },
+  thorns: {
+    title: 'Thorns',
+    desc: 'Deals damage back to enemies that hit you in close range and powers thorns bursts.',
+  },
+  dashCooldownPct: {
+    title: 'Dash Cooldown',
+    desc: 'Higher values make your Dash recharge faster so you can evade more often.',
+  },
+  healingBonusPct: {
+    title: 'Healing Bonus',
+    desc: 'Multiplies all healing received from HP Regen, Life Steal, fruit drops, and fountains.',
+  },
+  curse: {
+    title: 'Curse',
+    desc: 'Empowers cursed weapons/items (+% damage & special effects) and boosts high-tier drop potential, while slightly toughening enemies.',
+  },
+  confusion: {
+    title: 'Confusion',
+    desc: 'Trickster exclusive! Chance on hit to baffle enemies so they wander in random directions. Fueled by equipping ??? class weapons.',
+  },
+  shield: {
+    title: 'Shield',
+    desc: 'Temporary protective barrier that absorbs damage before your real HP drops.',
+  },
+};
 
 export const BASE_STATS: PlayerStats = {
   maxHp: BASE_STARTING_HP,
@@ -120,6 +375,7 @@ export const BASE_STATS: PlayerStats = {
   dashCooldownPct: 0,
   healingBonusPct: 0,
   curse: 0,
+  confusion: 0,
 };
 
 // EXACT RARITY COLORS:
@@ -179,6 +435,7 @@ export const WEAPON_SETS: Record<WeaponSetId, WeaponSetDef> = {
   mechanical: { id: 'mechanical', name: 'Mechanical', color: '#b7c4d1', bg: 'rgba(183,196,209,0.18)', summary: '+Armor & +Pierce' },
   fire: { id: 'fire', name: 'Fire', color: '#ff8243', bg: 'rgba(255,130,67,0.18)', summary: '+Dmg % & +AoE Size' },
   shadow: { id: 'shadow', name: 'Shadow', color: '#b366ff', bg: 'rgba(179,102,255,0.18)', summary: '+Dodge & +Curse' },
+  mystery: { id: 'mystery', name: '???', color: '#f0abfc', bg: 'rgba(240,171,252,0.18)', summary: '+Confusion Chance (Trickster)' },
 };
 
 export function computeActiveWeaponSets(weapons: Array<{ id: WeaponId }>): ActiveSetBonus[] {
@@ -242,6 +499,10 @@ export function computeActiveWeaponSets(weapons: Array<{ id: WeaponId }>): Activ
         mods = { dodge: step * 5, curse: step * 2 };
         bonusText = `+${mods.dodge}% Dodge, +${mods.curse} Curse`;
         break;
+      case 'mystery':
+        mods = { confusion: step * 12 };
+        bonusText = `+${mods.confusion}% Confusion`;
+        break;
     }
     bonuses.push({ id: setId, name: def.name, color: def.color, count, bonusText, mods });
   }
@@ -252,7 +513,20 @@ export function computeActiveWeaponSets(weapons: Array<{ id: WeaponId }>): Activ
 export const DANGER_LEVELS: DangerDef[] = [
   {
     level: 0,
-    name: 'Danger 0',
+    name: 'Sunlit Meadow',
+    shortName: 'Sunlit',
+    themeName: 'Sunlit Meadow',
+    ruleTitle: 'Gentle Harvest',
+    ruleDesc: '+15% Seed value from all pickups.',
+    hazardName: 'Blooming Dew Patches',
+    hazardDesc: 'Healing meadow rings occasionally sprout that softly restore HP.',
+    hazardType: 'dew',
+    bgPrimary: '#2f6338',
+    bgSecondary: '#224a2a',
+    accentColor: '#7ce85b',
+    cardBg: 'rgba(62, 128, 68, 0.38)',
+    cardBorder: '#7ce85b',
+    musicTrack: 'd0',
     enemyHpMult: 1.0,
     enemyDmgMult: 1.0,
     enemySpeedMult: 1.0,
@@ -262,12 +536,25 @@ export const DANGER_LEVELS: DangerDef[] = [
     exclusiveEnemyName: 'Garden Pests',
     exclusiveEnemyDesc: 'Standard melon sprouts, wasps, acorns & slimes.',
     bossName: 'Melon Monarch',
-    bossSignature: 'Charge Dash · Seed Fan · Mortar Toss',
-    summary: 'Solo 1v1 Bosses on W10 & W20 (+2500% HP).',
+    bossSignature: 'Royal Seed Curtain · Rind Ricochet · Volley Cross · Vine Snare · Crown Spin',
+    summary: 'Gentle Harvest (+15% Seeds) · Blooming Dew healing rings.',
   },
   {
     level: 1,
-    name: 'Danger 1',
+    name: 'Amber Bramblewood',
+    shortName: 'Bramble',
+    themeName: 'Amber Bramblewood',
+    ruleTitle: 'Thorny Growth',
+    ruleDesc: '+10% Crit chance for all cats; enemies sprout thorn needles.',
+    hazardName: 'Spiked Bramble Patches',
+    hazardDesc: 'Thorn beds sprout on the floor, slowing and nicking anyone inside.',
+    hazardType: 'bramble',
+    bgPrimary: '#5e3c20',
+    bgSecondary: '#442b16',
+    accentColor: '#f59e0b',
+    cardBg: 'rgba(180, 108, 32, 0.38)',
+    cardBorder: '#f59e0b',
+    musicTrack: 'd1',
     enemyHpMult: 1.18,
     enemyDmgMult: 1.12,
     enemySpeedMult: 1.05,
@@ -277,12 +564,25 @@ export const DANGER_LEVELS: DangerDef[] = [
     exclusiveEnemyName: 'Bramble Runner',
     exclusiveEnemyDesc: 'Fast spiked hopper that bursts 6 needles on death.',
     bossName: 'Bramble King',
-    bossSignature: 'Triple Dash · Spike Nova · Mortar Barrage',
-    summary: '+18% HP, +12% dmg, adds Bramble Runner.',
+    bossSignature: 'Thorn Lash Line · Hedge Maze · Briar Mines · Splinter Boomerang · Root Quake',
+    summary: 'Thorny Growth (+10% Crit) · Spiked Bramble floor hazards.',
   },
   {
     level: 2,
-    name: 'Danger 2',
+    name: 'Cinder Bog',
+    shortName: 'Cinder',
+    themeName: 'Cinder Bog',
+    ruleTitle: 'Scorching Heat',
+    ruleDesc: '+20% Elemental & burn damage for cats and foes.',
+    hazardName: 'Geyser Lava Vents',
+    hazardDesc: 'Glowing floor rings erupt into sizzling magma pools.',
+    hazardType: 'lava',
+    bgPrimary: '#243c3b',
+    bgSecondary: '#162827',
+    accentColor: '#fb923c',
+    cardBg: 'rgba(196, 86, 36, 0.36)',
+    cardBorder: '#fb923c',
+    musicTrack: 'd2',
     enemyHpMult: 1.36,
     enemyDmgMult: 1.24,
     enemySpeedMult: 1.09,
@@ -292,27 +592,53 @@ export const DANGER_LEVELS: DangerDef[] = [
     exclusiveEnemyName: 'Ember Beetle',
     exclusiveEnemyDesc: 'Armored fire bug leaving sizzling lava trails.',
     bossName: 'Cinder Sovereign',
-    bossSignature: 'Flame Pools · Spiral Embers · Meteor Slam',
-    summary: '+36% HP, +24% dmg, adds Ember Beetle.',
+    bossSignature: 'Magma Wave · Ash Pillar Row · Ember Rain · Sulfur Cloud · Volcanic Fork',
+    summary: 'Scorching Heat (+20% Elem/Burn) · Geyser Lava Vents.',
   },
   {
     level: 3,
-    name: 'Danger 3',
+    name: 'Volt Foundry',
+    shortName: 'Volt',
+    themeName: 'Volt Foundry',
+    ruleTitle: 'Overclocked Grid',
+    ruleDesc: '+15% Attack Speed for all cats; +10% enemy speed.',
+    hazardName: 'Live Tesla Conduits',
+    hazardDesc: 'Paired floor pylons telegraph and snap crackling electric arcs.',
+    hazardType: 'tesla',
+    bgPrimary: '#3f261f',
+    bgSecondary: '#2a1814',
+    accentColor: '#38bdf8',
+    cardBg: 'rgba(42, 128, 178, 0.36)',
+    cardBorder: '#38bdf8',
+    musicTrack: 'd3',
     enemyHpMult: 1.56,
     enemyDmgMult: 1.36,
-    enemySpeedMult: 1.13,
+    enemySpeedMult: 1.23,
     spawnRateMult: 1.24,
     eliteWaves: [11, 15, 18],
     doubleFinalBoss: false,
     exclusiveEnemyName: 'Arc Wisp',
     exclusiveEnemyDesc: 'Charges crackling sparks and blinks behind you.',
     bossName: 'Storm Conductor',
-    bossSignature: 'Blink Dash · Laser Sweep · Shockwave Rings',
-    summary: '+56% HP, +36% dmg, adds Arc Wisp.',
+    bossSignature: 'Chain Arc Tether · Twin Coil · Static Prison · Skybolt Tri-Strike · Overload',
+    summary: 'Overclocked (+15% Atk Spd, faster foes) · Tesla Conduit arcs.',
   },
   {
     level: 4,
-    name: 'Danger 4',
+    name: 'Glacier Spire',
+    shortName: 'Glacier',
+    themeName: 'Glacier Spire',
+    ruleTitle: 'Slick Permafrost',
+    ruleDesc: 'Reduced ground traction — smooth icy drift for cats & foes.',
+    hazardName: 'Sweeping Frost Gusts',
+    hazardDesc: 'Blizzard lanes push fighters and lightly chill exposed targets.',
+    hazardType: 'frost',
+    bgPrimary: '#213f5c',
+    bgSecondary: '#162b40',
+    accentColor: '#7dd3fc',
+    cardBg: 'rgba(56, 152, 224, 0.38)',
+    cardBorder: '#7dd3fc',
+    musicTrack: 'd4',
     enemyHpMult: 1.8,
     enemyDmgMult: 1.5,
     enemySpeedMult: 1.17,
@@ -322,23 +648,36 @@ export const DANGER_LEVELS: DangerDef[] = [
     exclusiveEnemyName: 'Shadow Stalker',
     exclusiveEnemyDesc: 'Phases translucent before lunging at lethal speed.',
     bossName: 'Eclipse Warden',
-    bossSignature: 'Shadow Blink · Bouncing Orbs · Cross Lasers',
-    summary: '+80% HP, +50% dmg, adds Shadow Stalker.',
+    bossSignature: 'Mirror Split · Crescent Fan · Horizon Lance · Orbiting Moons · Implosion',
+    summary: 'Slick Permafrost (icy drift) · Sweeping Frost Gust lanes.',
   },
   {
     level: 5,
-    name: 'Danger 5',
+    name: 'Eclipse Sanctum',
+    shortName: 'Eclipse',
+    themeName: 'Eclipse Sanctum',
+    ruleTitle: 'Apex Cataclysm',
+    ruleDesc: '+25% Seed bounty; bosses unleash faster enraged phase shifts.',
+    hazardName: 'Collapsing Void Rifts',
+    hazardDesc: 'Dark violet wells gently pull fighters inward before detonating.',
+    hazardType: 'void_rift',
+    bgPrimary: '#26183b',
+    bgSecondary: '#170d26',
+    accentColor: '#c084fc',
+    cardBg: 'rgba(138, 62, 208, 0.42)',
+    cardBorder: '#c084fc',
+    musicTrack: 'd5',
     enemyHpMult: 2.08,
     enemyDmgMult: 1.66,
     enemySpeedMult: 1.22,
     spawnRateMult: 1.42,
     eliteWaves: [11, 14, 17],
-    doubleFinalBoss: false, // Solo 1v1 apex duel!
+    doubleFinalBoss: false,
     exclusiveEnemyName: 'Void Sovereign',
     exclusiveEnemyDesc: 'Mini-boss orb caster with heavy rind armor.',
     bossName: 'Abyssal Apex Melon',
-    bossSignature: 'All Attacks · Void Volleys · Cataclysm Ring',
-    summary: '+108% HP, +66% dmg, adds Void Sovereign.',
+    bossSignature: 'Singularity Pull · Star Wheel · Rift Tear · Ruin Hammer · Void Cascade',
+    summary: 'Apex Cataclysm (+25% Seeds, fierce phases) · Void Rifts.',
   },
 ];
 
@@ -612,12 +951,13 @@ export const CHARACTERS: CharacterDef[] = [
     startingWeapons: ['seed_rifle', 'juice_smg', 'sawblade_yoyo'],
     maxWeapons: 6,
     doubleBurstEvery: 3,
-    statMods: { attackSpeedPct: 12, critChance: 6, rangedDmg: 2 },
+    statMods: { attackSpeedPct: 12, critChance: 6, rangedDmg: 2, maxHp: -4, armor: -1 },
     specialTitle: 'Triple Rhythm',
     specialDescription: 'Every 3rd weapon attack fires an extra bonus projectile.',
     statHighlights: [
       { text: 'Bonus shot every 3rd attack', tone: 'special' },
       { text: '+12% Atk Spd, +6% Crit, +2 Ranged', tone: 'positive' },
+      { text: '-4 Max HP, -1 Armor', tone: 'negative' },
     ],
     unlockRequirement: 'Complete 8 Tier IV weapon merges',
     unlockShort: '8 T4 merges',
@@ -686,12 +1026,13 @@ export const CHARACTERS: CharacterDef[] = [
     startingWeapons: ['frost_wand', 'water_balloon'],
     maxWeapons: 6,
     chillOnHit: true,
-    statMods: { chillBonusPct: 35, elementalDmg: 4 },
+    statMods: { chillBonusPct: 35, elementalDmg: 4, moveSpeedPct: -8 },
     specialTitle: 'Permafrost',
     specialDescription: 'ALL attacks apply Frost slow for 2s.',
     statHighlights: [
       { text: 'All attacks chill enemies', tone: 'special' },
       { text: '+35% Chill Bonus Dmg, +4 Elem', tone: 'positive' },
+      { text: '-8% Move Speed', tone: 'negative' },
     ],
     unlockRequirement: 'Eliminate 600 chilled enemies',
     unlockShort: '600 chilled kills',
@@ -704,12 +1045,13 @@ export const CHARACTERS: CharacterDef[] = [
     startingWeapons: ['seed_rifle', 'rind_slicer', 'sawblade_yoyo'],
     maxWeapons: 8,
     cheaperReroll: true,
-    statMods: { pickupRange: 50 },
+    statMods: { pickupRange: 50, moveSpeedPct: -10, armor: -1 },
     specialTitle: 'Arsenal Hoarder',
     specialDescription: '8 weapon slots & +4% All Damage per equipped weapon.',
     statHighlights: [
       { text: '8 weapon slots & +4% Dmg per weapon', tone: 'special' },
       { text: '25% cheaper rerolls', tone: 'positive' },
+      { text: '-10% Move Speed, -1 Armor', tone: 'negative' },
     ],
     unlockRequirement: 'Hold 6 Tier III+ weapons at once',
     unlockShort: '6 T3+ weapons',
@@ -721,12 +1063,13 @@ export const CHARACTERS: CharacterDef[] = [
     tagline: 'Compounds every positive combat stat each wave.',
     startingWeapons: ['prism_beam', 'golden_minigun', 'void_scythe'],
     maxWeapons: 6,
-    statMods: { damagePct: 12, attackSpeedPct: 10, critChance: 8 },
+    statMods: { damagePct: 12, attackSpeedPct: 10, critChance: 8, maxHp: -4, armor: -2 },
     specialTitle: 'Starlight Scaling',
     specialDescription: 'Gains +2% to positive combat stats every wave.',
     statHighlights: [
       { text: '+2% scaling per wave to combat stats', tone: 'special' },
       { text: '+12% Dmg, +10% AtkSpd, +8% Crit', tone: 'positive' },
+      { text: '-4 Max HP, -2 Armor', tone: 'negative' },
     ],
     unlockRequirement: 'Win Wave 20 on Danger 4+',
     unlockShort: 'Win D4+',
@@ -777,12 +1120,14 @@ export const CHARACTERS: CharacterDef[] = [
     startingWeapons: ['pulp_shotgun', 'piston_crusher'],
     maxWeapons: 6,
     arenaShape: 'cage',
-    statMods: { armor: 4, damagePct: 16, thorns: 8 },
+    arenaScaleMod: -0.18,
+    statMods: { armor: 4, damagePct: 16, thorns: 8, moveSpeedPct: -8 },
     specialTitle: 'Map: Tiny Cage',
-    specialDescription: 'P1 shrinks the arena to 70% size for nonstop close-range brawls.',
+    specialDescription: 'P1 sets Tiny Cage shape. Every Cage Cat in multiplayer shrinks the arena further!',
     statHighlights: [
-      { text: 'Arena becomes Tiny Cage (P1 sets map)', tone: 'special' },
+      { text: 'Arena becomes Tiny Cage (size stacks!)', tone: 'special' },
       { text: '+4 Armor, +16% Dmg, +8 Thorns', tone: 'positive' },
+      { text: '-8% Move Speed', tone: 'negative' },
     ],
     unlockRequirement: 'Clear Wave 16 on Danger 2+',
     unlockShort: 'W16 D2+',
@@ -795,12 +1140,14 @@ export const CHARACTERS: CharacterDef[] = [
     startingWeapons: ['seed_rifle', 'melon_slingshot'],
     maxWeapons: 6,
     arenaShape: 'meadow',
-    statMods: { moveSpeedPct: 12, pickupRange: 75, harvest: 10 },
+    arenaScaleMod: 0.22,
+    statMods: { moveSpeedPct: 12, pickupRange: 75, harvest: 10, armor: -2 },
     specialTitle: 'Map: Giant Meadow',
-    specialDescription: 'P1 expands the arena to 130% size with sweeping kiting lanes.',
+    specialDescription: 'P1 sets Giant Meadow shape. Every Meadow Cat in multiplayer expands the arena further!',
     statHighlights: [
-      { text: 'Arena becomes Giant Meadow', tone: 'special' },
+      { text: 'Arena becomes Giant Meadow (size stacks!)', tone: 'special' },
       { text: '+12% Speed, +75 Pickup, +10 Harvest', tone: 'positive' },
+      { text: '-2 Armor', tone: 'negative' },
     ],
     unlockRequirement: 'Eliminate 4,000 total enemies',
     unlockShort: '4,000 kills',
@@ -813,12 +1160,14 @@ export const CHARACTERS: CharacterDef[] = [
     startingWeapons: ['laser_cucumber', 'prism_beam', 'seed_rifle'],
     maxWeapons: 6,
     arenaShape: 'corridor',
-    statMods: { pierceBonus: 2, rangedDmg: 4 },
+    arenaScaleMod: 0.08,
+    statMods: { pierceBonus: 2, rangedDmg: 4, maxHp: -3 },
     specialTitle: 'Map: Long Corridor',
     specialDescription: 'Long narrow hallway built for piercing beams and ricochets.',
     statHighlights: [
-      { text: 'Arena becomes Long Corridor', tone: 'special' },
+      { text: 'Arena becomes Long Corridor (+8% scale)', tone: 'special' },
       { text: '+2 Pierce on ranged, +4 Ranged Dmg', tone: 'positive' },
+      { text: '-3 Max HP', tone: 'negative' },
     ],
     unlockRequirement: 'Clear Wave 18 on Danger 2+',
     unlockShort: 'W18 D2+',
@@ -831,12 +1180,14 @@ export const CHARACTERS: CharacterDef[] = [
     startingWeapons: ['water_balloon', 'rivet_flak', 'sawblade_yoyo'],
     maxWeapons: 6,
     arenaShape: 'circle',
-    statMods: { moveSpeedPct: 14, dashCooldownPct: 18, dodge: 8 },
+    arenaScaleMod: 0.06,
+    statMods: { moveSpeedPct: 14, dashCooldownPct: 18, dodge: 8, damagePct: -8 },
     specialTitle: 'Map: Round Colosseum',
     specialDescription: 'Circular fenced arena with zero corners to get trapped in.',
     statHighlights: [
-      { text: 'Arena becomes Round Colosseum', tone: 'special' },
+      { text: 'Arena becomes Round Colosseum (+6% scale)', tone: 'special' },
       { text: '+14% Speed, +18% Dash CD, +8% Dodge', tone: 'positive' },
+      { text: '-8% Damage', tone: 'negative' },
     ],
     unlockRequirement: 'Collect 16,000 lifetime Seeds',
     unlockShort: '16k seeds',
@@ -849,12 +1200,14 @@ export const CHARACTERS: CharacterDef[] = [
     startingWeapons: ['turret_wrench', 'seed_mortar', 'magma_ring'],
     maxWeapons: 6,
     arenaShape: 'pillars',
-    statMods: { armor: 3, aoeBonusPct: 20 },
+    arenaScaleMod: 0.04,
+    statMods: { armor: 3, aoeBonusPct: 20, moveSpeedPct: -8 },
     specialTitle: 'Map: Twin Planters',
     specialDescription: 'Adds two solid garden planters that block foes & shots.',
     statHighlights: [
       { text: 'Arena has Twin Planter cover blocks', tone: 'special' },
       { text: '+3 Armor, +20% AoE Size', tone: 'positive' },
+      { text: '-8% Move Speed', tone: 'negative' },
     ],
     unlockRequirement: 'Defeat 20 Bosses / Elites',
     unlockShort: '20 bosses',
@@ -867,12 +1220,13 @@ export const CHARACTERS: CharacterDef[] = [
     startingWeapons: ['drone_pod', 'seed_rifle'],
     maxWeapons: 6,
     globalMagnet: true,
-    statMods: { pickupRange: 250, luck: 15, harvest: 12 },
+    statMods: { pickupRange: 250, luck: 15, harvest: 12, damagePct: -10 },
     specialTitle: 'Global Pull',
     specialDescription: 'Every dropped seed & berry magnetizes straight to you.',
     statHighlights: [
       { text: 'Full-map pickup magnet', tone: 'special' },
       { text: '+15% Luck (before -60%), +12 Harvest', tone: 'positive' },
+      { text: '-10% Damage', tone: 'negative' },
     ],
     unlockRequirement: 'Collect 22,000 lifetime Seeds',
     unlockShort: '22k seeds',
@@ -890,7 +1244,8 @@ export const CHARACTERS: CharacterDef[] = [
     specialDescription: 'Every weapon crits for ×3.2 damage instead of normal multiplier.',
     statHighlights: [
       { text: 'Crits deal ×3.2 Damage', tone: 'special' },
-      { text: '+22% Crit Chance, -10% Base Dmg', tone: 'positive' },
+      { text: '+22% Crit Chance', tone: 'positive' },
+      { text: '-10% Base Dmg', tone: 'negative' },
     ],
     unlockRequirement: 'Complete 14 Tier IV merges',
     unlockShort: '14 T4 merges',
@@ -920,12 +1275,13 @@ export const CHARACTERS: CharacterDef[] = [
     startingWeapons: ['thorny_vine', 'rind_slicer'],
     maxWeapons: 6,
     thornsReflectPct: 220,
-    statMods: { thorns: 18, armor: 4, maxHp: 10 },
+    statMods: { thorns: 18, armor: 4, maxHp: 10, moveSpeedPct: -10 },
     specialTitle: 'Retaliation Spines',
     specialDescription: 'Reflects massive thorns damage whenever grazed.',
     statHighlights: [
       { text: '220% contact reflect + 18 flat Thorns', tone: 'special' },
       { text: '+4 Armor, +10 Max HP', tone: 'positive' },
+      { text: '-10% Move Speed', tone: 'negative' },
     ],
     unlockRequirement: 'Deal 4,500 total Thorns damage',
     unlockShort: '4.5k thorns dmg',
@@ -957,12 +1313,13 @@ export const CHARACTERS: CharacterDef[] = [
     startingWeapons: ['water_balloon', 'dragon_pepper'],
     maxWeapons: 6,
     allHitSplash: true,
-    statMods: { aoeBonusPct: 35, elementalDmg: 4 },
+    statMods: { aoeBonusPct: 35, elementalDmg: 4, attackSpeedPct: -10 },
     specialTitle: 'Tidal Impact',
     specialDescription: 'Every weapon hit triggers a bonus splash wave around the target.',
     statHighlights: [
       { text: 'All hits trigger AoE splash', tone: 'special' },
       { text: '+35% AoE Size, +4 Elemental', tone: 'positive' },
+      { text: '-10% Attack Speed', tone: 'negative' },
     ],
     unlockRequirement: 'Eliminate 1,200 chilled enemies',
     unlockShort: '1.2k chilled kills',
@@ -975,12 +1332,13 @@ export const CHARACTERS: CharacterDef[] = [
     startingWeapons: ['prism_beam', 'arc_coil'],
     maxWeapons: 6,
     waveDurationMult: 0.75,
-    statMods: { attackSpeedPct: 16, dashCooldownPct: 24 },
+    statMods: { attackSpeedPct: 16, dashCooldownPct: 24, maxHp: -4 },
     specialTitle: 'Chrono Rush',
     specialDescription: 'Shorter 25% waves for rapid leveling and boss sprints.',
     statHighlights: [
       { text: 'Waves are 25% shorter', tone: 'special' },
       { text: '+16% Atk Spd, +24% Dash CD', tone: 'positive' },
+      { text: '-4 Max HP', tone: 'negative' },
     ],
     unlockRequirement: 'Win 5 full Wave 20 runs',
     unlockShort: '5 full wins',
@@ -993,12 +1351,13 @@ export const CHARACTERS: CharacterDef[] = [
     startingWeapons: ['rivet_flak', 'runic_orbiter'],
     maxWeapons: 6,
     doubleBurstEvery: 4,
-    statMods: { attackSpeedPct: 10, rangedDmg: 3 },
+    statMods: { attackSpeedPct: 10, rangedDmg: 3, damagePct: -8 },
     specialTitle: 'Twin Ring Volley',
     specialDescription: 'Every 4th shot unleashes a synchronized twin strike.',
     statHighlights: [
       { text: 'Double shot every 4th attack', tone: 'special' },
       { text: '+10% Atk Spd, +3 Ranged', tone: 'positive' },
+      { text: '-8% Base Damage', tone: 'negative' },
     ],
     unlockRequirement: 'Eliminate 7,000 total enemies',
     unlockShort: '7,000 kills',
@@ -1011,12 +1370,13 @@ export const CHARACTERS: CharacterDef[] = [
     startingWeapons: ['seed_rifle'],
     maxWeapons: 6,
     chaosWaveShift: true,
-    statMods: { curse: 8, damagePct: 14 },
+    statMods: { curse: 8, damagePct: 14, luck: -10 },
     specialTitle: 'Wild Entropy',
     specialDescription: 'Starts with 2 random weapons and gains a random stat boost every wave.',
     statHighlights: [
       { text: '2 random starters + stat swing/wave', tone: 'special' },
       { text: '+8 Curse, +14% Damage', tone: 'positive' },
+      { text: '-10 Luck', tone: 'negative' },
     ],
     unlockRequirement: 'Win Wave 20 on Danger 5',
     unlockShort: 'Win D5',
@@ -1031,12 +1391,13 @@ export const CHARACTERS: CharacterDef[] = [
     startingWeapons: [],
     maxWeapons: 0,
     isArchitect: true,
-    statMods: { maxHp: 12, armor: 4, dodge: 10, pickupRange: 90 },
+    shopPriceMult: 2.0,
+    statMods: { maxHp: 12, armor: 4, dodge: 10, pickupRange: 90, damagePct: -75 },
     specialTitle: 'Solo Mega-Turret',
-    specialDescription: 'Cannot equip weapons OR take self level-ups! Every level-up upgrades your single Mega-Turret, and your shop stocks ONLY 10 exclusive turret modules.',
+    specialDescription: 'Starts at -75% Damage and pays 2× shop prices (only for him). Cannot equip weapons OR take self level-ups! Every level-up upgrades your single Mega-Turret, and your shop stocks 15 exclusive turret modules (Dual-Rail Barrel capped at 5).',
     statHighlights: [
-      { text: 'Own custom UI, turret-only level-ups & 10 special shop items', tone: 'special' },
-      { text: '0 personal weapons · zero self stat upgrades', tone: 'negative' },
+      { text: 'Own custom UI, turret-only level-ups & 15 special shop items', tone: 'special' },
+      { text: '-75% starting Damage · 2× personal shop prices', tone: 'negative' },
       { text: 'Turret evolves visually from Tier I → IV', tone: 'positive' },
     ],
     unlockRequirement: 'Get 1,000 Engineering kills & reach Wave 12',
@@ -1051,12 +1412,13 @@ export const CHARACTERS: CharacterDef[] = [
     maxWeapons: 6,
     turretDmgMult: 1.3,
     turretFireRateMult: 1.25,
-    statMods: { armor: 2, elementalDmg: 3 },
+    statMods: { armor: 2, elementalDmg: 3, damagePct: -12 },
     specialTitle: 'Master Mechanic',
     specialDescription: 'Your summoned turrets deal +30% damage and fire 25% faster.',
     statHighlights: [
       { text: '+30% Turret Dmg & +25% Turret Fire Rate', tone: 'special' },
       { text: 'Starts with Turret Wrench', tone: 'positive' },
+      { text: '-12% Personal Damage', tone: 'negative' },
     ],
     unlockRequirement: 'Get 300 Engineering kills',
     unlockShort: '300 eng kills',
@@ -1070,12 +1432,13 @@ export const CHARACTERS: CharacterDef[] = [
     maxWeapons: 6,
     structureDiscount: true,
     extraStructureCap: 3,
-    statMods: { elementalDmg: 4, aoeBonusPct: 14 },
+    statMods: { elementalDmg: 4, aoeBonusPct: 14, maxHp: -4 },
     specialTitle: 'Structure Savant',
     specialDescription: 'Structures cost 30% less and you can deploy +3 extra Structures.',
     statHighlights: [
       { text: '-30% Structure prices & +3 Structure cap', tone: 'special' },
       { text: '+4 Elemental, +14% AoE Size', tone: 'positive' },
+      { text: '-4 Max HP', tone: 'negative' },
     ],
     unlockRequirement: 'Buy 12 Structures across runs',
     unlockShort: '12 structures',
@@ -1144,12 +1507,13 @@ export const CHARACTERS: CharacterDef[] = [
     tagline: 'Speed & Dash CD directly fuel Dodge.',
     startingWeapons: ['sawblade_yoyo', 'rivet_flak'],
     maxWeapons: 6,
-    statMods: { dodge: 12, moveSpeedPct: 16, dashCooldownPct: 22 },
+    statMods: { dodge: 12, moveSpeedPct: 16, dashCooldownPct: 22, maxHp: -4 },
     specialTitle: 'Fluid Evasion (Dodge)',
     specialDescription: 'Gains +1% Dodge for every +3% Move Speed.',
     statHighlights: [
       { text: '+1% Dodge per +3% Move Speed', tone: 'special' },
       { text: '+16% Speed, +22% Dash Cooldown', tone: 'positive' },
+      { text: '-4 Max HP', tone: 'negative' },
     ],
     unlockRequirement: 'Trigger 350 total Dodges',
     unlockShort: '350 dodges',
@@ -1179,12 +1543,13 @@ export const CHARACTERS: CharacterDef[] = [
     tagline: 'Thorns scale directly with your Max HP.',
     startingWeapons: ['watermelon_hammer', 'thorny_vine'],
     maxWeapons: 6,
-    statMods: { maxHp: 14, armor: 4, thorns: 10 },
+    statMods: { maxHp: 14, armor: 4, thorns: 10, moveSpeedPct: -10 },
     specialTitle: 'Living Armor (Thorns)',
     specialDescription: 'Gains +1 Thorns for every 2 Max HP you hold.',
     statHighlights: [
       { text: '+1 Thorns per 2 Max HP', tone: 'special' },
       { text: '+14 Max HP (before -25%), +4 Armor', tone: 'positive' },
+      { text: '-10% Move Speed', tone: 'negative' },
     ],
     unlockRequirement: 'Deal 3,000 total Thorns damage',
     unlockShort: '3k thorns dmg',
@@ -1197,12 +1562,13 @@ export const CHARACTERS: CharacterDef[] = [
     startingWeapons: ['eclipse_dagger', 'prism_beam'],
     maxWeapons: 6,
     dashShockwave: true,
-    statMods: { dashCooldownPct: 45, moveSpeedPct: 12 },
+    statMods: { dashCooldownPct: 45, moveSpeedPct: 12, armor: -2 },
     specialTitle: 'Pulse Step (Dash CD)',
     specialDescription: 'Dashing emits a blasting shockwave that knocks back & hurts foes.',
     statHighlights: [
       { text: 'Dash creates a damaging shockwave', tone: 'special' },
       { text: '+45% Dash Cooldown recovery', tone: 'positive' },
+      { text: '-2 Armor', tone: 'negative' },
     ],
     unlockRequirement: 'Perform 400 total Dashes',
     unlockShort: '400 dashes',
@@ -1215,12 +1581,13 @@ export const CHARACTERS: CharacterDef[] = [
     startingWeapons: ['juice_smg', 'dragon_pepper'],
     maxWeapons: 6,
     dashSurge: true,
-    statMods: { dashCooldownPct: 35, critChance: 8 },
+    statMods: { dashCooldownPct: 35, critChance: 8, maxHp: -4 },
     specialTitle: 'Afterburn (Dash CD)',
     specialDescription: 'Dashing grants +40% Attack Speed for 2.2 seconds.',
     statHighlights: [
       { text: '+40% Attack Speed surge after dashing', tone: 'special' },
       { text: '+35% Dash Cooldown, +8% Crit', tone: 'positive' },
+      { text: '-4 Max HP', tone: 'negative' },
     ],
     unlockRequirement: 'Perform 800 total Dashes',
     unlockShort: '800 dashes',
@@ -1251,12 +1618,13 @@ export const CHARACTERS: CharacterDef[] = [
     startingWeapons: ['soul_lantern', 'frost_wand'],
     maxWeapons: 6,
     overhealShield: true,
-    statMods: { healingBonusPct: 40, lifeSteal: 8, hpRegen: 1.2 },
+    statMods: { healingBonusPct: 40, lifeSteal: 8, hpRegen: 1.2, damagePct: -10 },
     specialTitle: 'Vital Barrier (Healing)',
     specialDescription: 'Excess healing builds a glowing Shield barrier (up to 50% Max HP).',
     statHighlights: [
       { text: 'Overheal builds Shield HP barrier', tone: 'special' },
       { text: '+40% Healing Bonus, +8% Life Steal', tone: 'positive' },
+      { text: '-10% Damage', tone: 'negative' },
     ],
     unlockRequirement: 'Heal 5,000 total HP across runs',
     unlockShort: '5k HP healed',
@@ -1318,7 +1686,158 @@ export const CHARACTERS: CharacterDef[] = [
     unlockShort: 'Clear Blob Madness',
     accessory: { hueRotate: -48, saturate: 1.38, brightness: 1.12, rimColor: '#ff7eb6', badgeType: 'blobit' },
   },
+  // ---- TURN 7 NEW BONUS CHARACTERS ----
+  {
+    id: 'hypersonic',
+    name: 'Hypersonic',
+    tagline: '600% speed comet leaving elemental flames & double-damage blue dash fire.',
+    startingWeapons: [],
+    maxWeapons: 0,
+    burningTrail: true,
+    statMods: { moveSpeedPct: 500, elementalDmg: 10, dashCooldownPct: 45, dodge: 18, maxHp: -2 },
+    specialTitle: '+500% Speed & Blue Dash Fire',
+    specialDescription: 'Sprints at +500% Move Speed (600% total) leaving an animated multi-layer fire trail that scales strongly with Elemental Damage. Dashing erupts into a wide blue fire trail that deals 2× damage! Cannot equip weapons.',
+    statHighlights: [
+      { text: '600% total speed (+500% Move Speed)', tone: 'special' },
+      { text: 'Animated fire trail scales with Elemental Damage', tone: 'special' },
+      { text: 'Dash leaves wide blue fire trail (2× damage)', tone: 'special' },
+      { text: 'No weapons allowed (shop hides all weapons)', tone: 'negative' },
+    ],
+    unlockRequirement: 'Reach +60% Move Speed in a single run',
+    unlockShort: 'Hit +60% Speed',
+    accessory: { hueRotate: 25, saturate: 1.75, brightness: 1.15, rimColor: '#38bdf8', badgeType: 'hypersonic' },
+  },
+  {
+    id: 'phantasm',
+    name: 'Phantasm',
+    tagline: 'Shatters into 6 running decoys whenever struck.',
+    startingWeapons: ['eclipse_dagger', 'prism_beam'],
+    maxWeapons: 6,
+    illusionBurst: true,
+    statMods: { dodge: 14, moveSpeedPct: 12, elementalDmg: 4, maxHp: 4 },
+    specialTitle: 'Mirror Mirage (6 Illusions)',
+    specialDescription: 'Whenever Phantasm takes damage, 6 illusory copies sprint outward in random directions for 5 seconds. Enemies aggressively target and attack the illusions instead of you!',
+    statHighlights: [
+      { text: 'On hit: spawns 6 targetable illusions for 5s', tone: 'special' },
+      { text: 'Enemies attack your illusions instead of you', tone: 'special' },
+      { text: '+14% Dodge, +12% Speed, +4 Elem Dmg', tone: 'positive' },
+    ],
+    unlockRequirement: 'Beat Wave 10 of Mirror Arena',
+    unlockShort: 'Clear Mirror Arena',
+    accessory: { hueRotate: 195, saturate: 1.45, brightness: 1.12, rimColor: '#9cf2ff', badgeType: 'phantasm' },
+  },
+  {
+    id: 'new_mech',
+    name: 'The New Mech',
+    tagline: 'Pilotable battle mech that builds itself as waves climb.',
+    startingWeapons: [],
+    maxWeapons: 0,
+    isNewMech: true,
+    statMods: { maxHp: 12, armor: 5, meleeDmg: 6, rangedDmg: 6, aoeBonusPct: 10 },
+    specialTitle: 'Progressive Mech Evolutions',
+    specialDescription: 'No weapons allowed — grows new mech parts mid-run! Starts with The Old Mech’s rapid-punching Right Arm. Wave 5 unlocks Left Arm cannon. Wave 10 unlocks Mechanical Legs (replaces Dash with once-per-wave 10s Sky Flight dropping bombs every 2s). Wave 15 (Standard/Endless) unlocks the Helmet (bombs every 1s with +100% blast size)!',
+    statHighlights: [
+      { text: 'W1: Fast Right-Arm Punch · W5: Left-Arm Projectiles', tone: 'special' },
+      { text: 'W10: Legs — Dash becomes 10s Sky Flight (1/wave, 2s bombs)', tone: 'special' },
+      { text: 'W15 (Std/Endless): Helmet (1s bombs, +100% blast size)', tone: 'special' },
+      { text: 'No weapons allowed (shop hides all weapons)', tone: 'negative' },
+    ],
+    unlockRequirement: 'Beat Wave 10 of The Junkyard',
+    unlockShort: 'Clear The Junkyard',
+    accessory: { hueRotate: -8, saturate: 1.1, brightness: 1.02, rimColor: '#ffaa44', badgeType: 'new_mech' },
+  },
+  // ---- TURN 8 NEW BONUS CHARACTER ----
+  {
+    id: 'gym_bro_cat',
+    name: 'Gym Bro Cat',
+    tagline: 'Slow starter whose muscles explode in size and power every few waves. He missed leg day.',
+    startingWeapons: ['watermelon_hammer'],
+    maxWeapons: 6,
+    gymMuscle: true,
+    statMods: { moveSpeedPct: -50, maxHp: 12, meleeDmg: 6, armor: 3 },
+    specialTitle: 'Muscle Growth & Mid-Wave Smash',
+    specialDescription: 'He missed leg day. Starts at -50% Move Speed, but grows visibly bigger muscles cumulatively: W3 +15% Dmg, W6 +15%, W10 +15%, W14 +20%, W18 +25%, W20 +50% (+140% total!) & -25% Speed. Halfway through every wave he smashes the ground for a full-map shockwave scaling with his muscle size!',
+    statHighlights: [
+      { text: 'W3/6/10/14/18/20: +15/+15/+15/+20/+25/+50% Dmg (+140% max)', tone: 'special' },
+      { text: 'Mid-wave muscle smash: full-map shockwave', tone: 'special' },
+      { text: 'Starts -50% Speed (W20 adds -25% Speed)', tone: 'negative' },
+      { text: 'Visibly larger muscle model each milestone · He missed leg day', tone: 'positive' },
+    ],
+    unlockRequirement: 'Beat Wave 10 of The Gym',
+    unlockShort: 'Clear The Gym',
+    accessory: { hueRotate: -16, saturate: 1.28, brightness: 1.06, rimColor: '#ef4444', badgeType: 'gym_bro_cat' },
+  },
+  // ---- TURN 9 VS MODE REWARD CHARACTER ----
+  {
+    id: 'trickster',
+    name: 'Trickster',
+    tagline: 'Jester card-slinger who baffles foes into wandering aimlessly.',
+    startingWeapons: ['deck_of_cards'],
+    maxWeapons: 6,
+    isTrickster: true,
+    statMods: { confusion: 16, critChance: 10, moveSpeedPct: 10, maxHp: -4, armor: -1 },
+    specialTitle: 'Deck of Cards & Confusion',
+    specialDescription: 'Exclusive ??? class! Starts with his spinning Deck of Cards. Every ??? weapon boosts your Confusion stat — giving hits a chance to make enemies wander in random directions! Unlocks 3 exclusive Confusion items (T2, T3, T4).',
+    statHighlights: [
+      { text: 'Exclusive Weapon: Deck of Cards (class: ???)', tone: 'special' },
+      { text: 'More ??? weapons = higher Confusion chance', tone: 'special' },
+      { text: '3 exclusive Confusion items (T2, T3, T4)', tone: 'positive' },
+      { text: '-4 Max HP, -1 Armor', tone: 'negative' },
+    ],
+    unlockRequirement: 'Play & complete VS Mode 5 times',
+    unlockShort: '5 VS matches',
+    accessory: { hueRotate: 285, saturate: 1.55, brightness: 1.1, rimColor: '#f0abfc', badgeType: 'trickster' },
+  },
+  // ---- TURN 10 BOSS RUSH REWARD CHARACTER ----
+  {
+    id: 'final_melon',
+    name: 'The Final Melon',
+    tagline: 'Sovereign shifter who transforms into past bosses for 17.5s.',
+    startingWeapons: ['prism_beam', 'void_scythe'],
+    maxWeapons: 6,
+    isFinalMelon: true,
+    statMods: { maxHp: 14, damagePct: 18, armor: 2, moveSpeedPct: -8 },
+    specialTitle: 'Boss Transformation (Replaces Dash)',
+    specialDescription: 'Has no Dash! Once per wave, press your Dash key to transform into a random previous boss (D0–D5, King Blobfish, Prism Sovereign, Old Mech, or Big Al) for 17.5 seconds — gaining their exact model, giant boss size, full boss Max HP, and signature attacks! Full heals to normal Max HP when reverting.',
+    statHighlights: [
+      { text: 'Replaces Dash: Morph into random boss (17.5s, 1×/wave)', tone: 'special' },
+      { text: 'Copies exact boss look, size, HP & signature attacks', tone: 'special' },
+      { text: 'Full heals to normal Max HP after reverting', tone: 'positive' },
+      { text: 'No Dash · -8% Move Speed', tone: 'negative' },
+    ],
+    unlockRequirement: 'Clear Boss Rush (all 11 waves)',
+    unlockShort: 'Clear Boss Rush',
+    accessory: { hueRotate: 32, saturate: 1.45, brightness: 1.12, rimColor: '#ffd166', badgeType: 'final_melon' },
+  },
 ];
+
+/** Returns Gym Bro Cat muscle stage (0..6) and cumulative damage/speed modifiers for a given wave. */
+export function getGymMuscleStage(wave: number): number {
+  if (wave >= 20) return 6;
+  if (wave >= 18) return 5;
+  if (wave >= 14) return 4;
+  if (wave >= 10) return 3;
+  if (wave >= 6) return 2;
+  if (wave >= 3) return 1;
+  return 0;
+}
+
+export function getGymMuscleBonuses(stage: number): {
+  damagePct: number;
+  moveSpeedPct: number;
+  smashMult: number;
+  label: string;
+} {
+  switch (stage) {
+    case 1: return { damagePct: 15, moveSpeedPct: 0, smashMult: 1.45, label: 'PUMPED' };
+    case 2: return { damagePct: 30, moveSpeedPct: 0, smashMult: 2.0, label: 'SWOLE' };
+    case 3: return { damagePct: 45, moveSpeedPct: 0, smashMult: 2.75, label: 'RIPPED' };
+    case 4: return { damagePct: 65, moveSpeedPct: 0, smashMult: 3.7, label: 'HUGE' };
+    case 5: return { damagePct: 90, moveSpeedPct: 0, smashMult: 4.9, label: 'MASSIVE' };
+    case 6: return { damagePct: 140, moveSpeedPct: -25, smashMult: 6.8, label: 'MR. OLYMPIA' };
+    default: return { damagePct: 0, moveSpeedPct: 0, smashMult: 1.0, label: 'ROOKIE' };
+  }
+}
 
 export const CHARACTER_MAP: Record<CharacterId, CharacterDef> = Object.fromEntries(
   CHARACTERS.map((c) => [c.id, c])
@@ -1658,12 +2177,12 @@ export const WEAPONS: WeaponDef[] = [
     summonKind: 'turret',
     knockback: 85,
     critMult: 1.65,
-    shortDesc: 'Deploys evolving turret (visual changes T1→T4!)',
+    shortDesc: 'Swings wrench melee around you & deploys projectile turret',
     upgradePath: [
-      { damage: 14, cooldown: 0.72, extraLabel: 'Iron Turret' },
-      { damage: 21, cooldown: 0.58, extraLabel: 'Twin-Barrel Turret' },
-      { damage: 32, cooldown: 0.46, extraLabel: 'Shielded Plasma Turret' },
-      { damage: 48, cooldown: 0.35, extraLabel: 'Golden Bastion Turret' },
+      { damage: 14, cooldown: 0.72, extraLabel: 'Iron Turret + Wrench Swing' },
+      { damage: 21, cooldown: 0.58, extraLabel: 'Twin-Barrel Turret + Wide Swing' },
+      { damage: 32, cooldown: 0.46, extraLabel: 'Plasma Turret + Heavy Swing' },
+      { damage: 48, cooldown: 0.35, extraLabel: 'Golden Bastion + Shock Swing' },
     ],
   },
   {
@@ -2018,6 +2537,36 @@ export const WEAPONS: WeaponDef[] = [
       { damage: 66, cooldown: 0.41, extraLabel: '4 bounces' },
     ],
   },
+  // ---- TRICKSTER EXCLUSIVE WEAPON ----
+  {
+    id: 'deck_of_cards',
+    name: 'Deck of Cards',
+    kind: 'ranged',
+    sets: ['mystery'],
+    tags: ['Exclusive', '???', 'Confusion'],
+    exclusiveTo: 'trickster',
+    baseDamage: 18,
+    cooldown: 0.42,
+    range: 460,
+    basePrice: 25,
+    color: '#f8fafc',
+    accent: '#e11d48',
+    scalingStat: 'rangedDmg',
+    scalingRatio: 0.95,
+    projectileSpeed: 680,
+    pelletCount: 1,
+    spread: 0.14,
+    pierce: 1,
+    knockback: 75,
+    critMult: 1.9,
+    shortDesc: 'Trickster exclusive! Throws spinning suit cards (class: ???)',
+    upgradePath: [
+      { damage: 18, cooldown: 0.42, extraLabel: '1 card · +8% Confusion' },
+      { damage: 26, cooldown: 0.37, extraLabel: '2 cards · +14% Confusion' },
+      { damage: 38, cooldown: 0.32, extraLabel: '3 cards · +20% Confusion' },
+      { damage: 54, cooldown: 0.27, extraLabel: '4 cards · +28% Confusion' },
+    ],
+  },
 ];
 
 export const WEAPON_MAP: Record<WeaponId, WeaponDef> = Object.fromEntries(
@@ -2097,12 +2646,64 @@ export const ARCHITECT_ITEMS: ArchitectItemDef[] = [
   {
     id: 'arch_dual_barrel',
     name: 'Dual-Rail Barrel',
-    tier: 1,
-    basePrice: 22,
+    tier: 3,
+    basePrice: 44,
+    maxCount: 5,
     color: '#45d9c6',
-    shortDesc: '+1 Turret Multi-Shot, +3 Damage',
-    detailDesc: 'Bolts an extra rail onto your Mega-Turret so every volley fires an additional synchronized slug.',
+    shortDesc: '+1 Turret Multi-Shot, +3 Dmg (Max 5)',
+    detailDesc: 'Bolts an extra rail onto your Mega-Turret so every volley fires an additional synchronized slug. Limited to 5 barrels maximum.',
     mods: { multiShot: 1, damage: 3 },
+  },
+  // 5 new common balanced Architect items (no extra projectiles!)
+  {
+    id: 'arch_brass_bolts',
+    name: 'Brass Bolt Pack',
+    tier: 1,
+    basePrice: 18,
+    color: '#d9a468',
+    shortDesc: '+3 Turret Dmg, +12 Range',
+    detailDesc: 'Tightens every mounting bracket on the Mega-Turret for cleaner, steadier shots.',
+    mods: { damage: 3, range: 12 },
+  },
+  {
+    id: 'arch_rubber_mounts',
+    name: 'Rubberized Mounts',
+    tier: 1,
+    basePrice: 18,
+    color: '#9db38e',
+    shortDesc: '+8% Fire Rate, +8 Hull Shield',
+    detailDesc: 'Shock-absorbing feet cut turret recoil and add modest chassis reinforcement.',
+    mods: { fireRatePct: 8, hullShield: 8 },
+  },
+  {
+    id: 'arch_sight_glass',
+    name: 'Polished Sight Glass',
+    tier: 1,
+    basePrice: 19,
+    color: '#9cf2ff',
+    shortDesc: '+4% Turret Crit, +18 Range',
+    detailDesc: 'Calibrated glass lens sharpens target tracking at medium range.',
+    mods: { critChance: 4, range: 18 },
+  },
+  {
+    id: 'arch_patch_kit',
+    name: 'Field Patch Kit',
+    tier: 1,
+    basePrice: 18,
+    color: '#7ce85b',
+    shortDesc: '+0.6 HP/s Repair Pulse, +6 Hull Shield',
+    detailDesc: 'Simple welding paste and bandages keeping the Architect topped up.',
+    mods: { repairPulse: 0.6, hullShield: 6 },
+  },
+  {
+    id: 'arch_copper_winding',
+    name: 'Copper Winding',
+    tier: 1,
+    basePrice: 19,
+    color: '#f5be41',
+    shortDesc: '+6% Fire Rate, +2 Turret Dmg',
+    detailDesc: 'Fresh copper coil giving the turret motor a modest efficiency bump.',
+    mods: { fireRatePct: 6, damage: 2 },
   },
   {
     id: 'arch_titanium_hull',
@@ -2445,7 +3046,65 @@ export const PASSIVE_ITEMS: PassiveItemDef[] = [
     detailDesc: 'Every +1% Healing Bonus grants +0.4 Max HP* and +0.05 HP/s Regen! (+15% Healing)',
     statMods: { healingBonusPct: 15 },
   },
+  // ---- 3 TRICKSTER-EXCLUSIVE CONFUSION ITEMS (Tier II, III, IV) ----
+  {
+    id: 'marked_deck',
+    name: 'Marked Deck',
+    basePrice: 26,
+    tier: 2,
+    color: '#e879f9',
+    icon: 'cards',
+    exclusiveTo: 'trickster',
+    shortDesc: 'Trickster: +10% Confusion, +6% Crit',
+    detailDesc: 'Slightly bent sleeves that baffle foes into wandering aimlessly on hit.',
+    statMods: { confusion: 10, critChance: 6 },
+  },
+  {
+    id: 'jester_mask',
+    name: 'Jester Mask',
+    basePrice: 38,
+    tier: 3,
+    color: '#c084fc',
+    icon: 'mask',
+    exclusiveTo: 'trickster',
+    shortDesc: 'Trickster: +18% Confusion, +12% Dodge, +8% AtkSpd',
+    detailDesc: 'A grinning velvet mask radiating chaos — enemies lose track of where you are.',
+    statMods: { confusion: 18, dodge: 12, attackSpeedPct: 8 },
+  },
+  {
+    id: 'wild_card_dice',
+    name: 'Wild Card Dice',
+    basePrice: 56,
+    tier: 4,
+    color: '#ff5c72',
+    icon: 'dice',
+    exclusiveTo: 'trickster',
+    shortDesc: 'Trickster: +30% Confusion, +22% Dmg, +14% Crit',
+    detailDesc: 'Loaded crimson dice guaranteed to bend reality and send crowds tumbling in wild confusion!',
+    statMods: { confusion: 30, damagePct: 22, critChance: 14 },
+  },
 ];
+
+// 10 CARNIVAL FUN SHOP ABILITIES (VS Mode winners only, 1 round duration, replaces Dash key!)
+export const FUN_ABILITIES: FunAbilityDef[] = [
+  // Tier II (Common — 5)
+  { id: 'confetti_blink', name: 'Confetti Blink', tier: 2, cooldown: 3.0, color: '#f5be41', icon: 'confetti', shortDesc: 'Blink forward & pop stun confetti', detailDesc: 'Teleports short range and blasts nearby foes with brief dazzle stun.' },
+  { id: 'pie_toss', name: 'Cream Pie Toss', tier: 2, cooldown: 2.8, color: '#f8fafc', icon: 'pie', shortDesc: 'Throws giant slowing cream pie', detailDesc: 'Launches a heavy pie splat that deals damage, slows, and knocks foes back.' },
+  { id: 'bouncy_balloon', name: 'Bouncy Balloon', tier: 2, cooldown: 4.5, color: '#ff7eb6', icon: 'balloon', shortDesc: 'Shield bubble + knockback burst', detailDesc: 'Grants temporary Shield HP and pops a shock ring pushing foes away.' },
+  { id: 'banana_peel', name: 'Banana Peel', tier: 2, cooldown: 2.6, color: '#fde047', icon: 'banana', shortDesc: 'Drops slippery stun peel trap', detailDesc: 'Leaves a slick peel trap that damages and spins out any opponent who steps on it.' },
+  { id: 'sparkler_spin', name: 'Sparkler Spin', tier: 2, cooldown: 3.2, color: '#fb923c', icon: 'sparkler', shortDesc: 'Fast burn spin around you', detailDesc: 'Whirls carnival sparks dealing AoE fire damage & burn around your cat.' },
+  // Tier III (Rare — 3)
+  { id: 'springboard_slam', name: 'Springboard Slam', tier: 3, cooldown: 4.0, color: '#45d9c6', icon: 'spring', shortDesc: 'Big leap + landing shockwave', detailDesc: 'Springs rapidly toward your aim and slams down with a heavy stun shockwave.' },
+  { id: 'trick_mirror_clone', name: 'Mirror Clone', tier: 3, cooldown: 5.5, color: '#c084fc', icon: 'mirror', shortDesc: 'Spawns 2 decoy clones for 4s', detailDesc: 'Creates two sprinting mirror clones that confuse and distract opponent weapons.' },
+  { id: 'firework_volley', name: 'Firework Volley', tier: 3, cooldown: 4.2, color: '#38bdf8', icon: 'rocket', shortDesc: '3 homing bottle rockets', detailDesc: 'Fires 3 bright whistling fireworks that curve straight at your nearest opponent.' },
+  // Tier IV (Ultra-Rare — 2)
+  { id: 'cannonball_meteor', name: 'Cannonball Meteor', tier: 4, cooldown: 6.5, color: '#ff4d6d', icon: 'meteor', shortDesc: 'Invuln launch + huge meteor blast', detailDesc: 'Blasts upward briefly invulnerable then crashes down causing massive AoE detonation!' },
+  { id: 'big_top_timestop', name: 'Big Top Time-Stop', tier: 4, cooldown: 8.0, color: '#ffd166', icon: 'clock', shortDesc: 'Freeze foes 2.2s + turbo surge', detailDesc: 'Stops all rival players briefly while surging your speed & attack speed!' },
+];
+
+export const FUN_ABILITY_MAP: Record<FunAbilityId, FunAbilityDef> = Object.fromEntries(
+  FUN_ABILITIES.map((a) => [a.id, a])
+) as Record<FunAbilityId, FunAbilityDef>;
 
 export const TIER_4_SCALING_ITEMS = PASSIVE_ITEMS.filter((it) => it.tier === 4);
 export const REGULAR_ITEMS = PASSIVE_ITEMS.filter((it) => it.tier < 4);
@@ -2646,12 +3305,22 @@ export function computePlayerStats(
     result.thorns += Math.floor(result.maxHp / 2);
   }
 
+  // Trickster's ??? class fuels Confusion directly (more ??? weapons = higher chance!)
+  const mysteryCount = weapons.filter((w) => WEAPON_MAP[w.id]?.sets.includes('mystery')).length;
+  if (characterId === 'trickster') {
+    result.confusion += mysteryCount * 8;
+  } else {
+    result.confusion = 0; // Confusion is exclusive to Trickster
+  }
+
   // Apply global Luck modification reduction (-60% on positive Luck mods)
   result.luck = Math.round(rawLuckMods > 0 ? rawLuckMods * LUCK_MOD_SCALE : rawLuckMods);
 
   result.hpRegen = char?.disableRegen ? 0 : Math.max(0, Number(result.hpRegen.toFixed(1)));
   result.critChance = Math.max(0, Math.min(95, Math.round(result.critChance)));
-  result.moveSpeedPct = Math.max(-35, Math.min(140, Math.round(result.moveSpeedPct)));
+  const maxSpd = characterId === 'hypersonic' ? 560 : 140;
+  const minSpd = characterId === 'gym_bro_cat' ? -78 : -35;
+  result.moveSpeedPct = Math.max(minSpd, Math.min(maxSpd, Math.round(result.moveSpeedPct)));
   result.attackSpeedPct = Math.max(-45, Math.round(result.attackSpeedPct));
   result.pickupRange = Math.max(55, Math.round(result.pickupRange));
   result.lifeSteal = Math.max(0, Math.min(60, Math.round(result.lifeSteal)));
@@ -2661,6 +3330,7 @@ export function computePlayerStats(
   result.dashCooldownPct = Math.max(-35, Math.min(75, Math.round(result.dashCooldownPct)));
   result.healingBonusPct = Math.max(-50, Math.round(result.healingBonusPct));
   result.curse = Math.max(0, Math.round(result.curse));
+  result.confusion = Math.max(0, Math.min(85, Math.round(result.confusion)));
   return result;
 }
 

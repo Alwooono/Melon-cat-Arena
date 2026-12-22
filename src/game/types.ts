@@ -3,12 +3,62 @@ export type GamePhase =
   | 'PLAYING'
   | 'PAUSED'
   | 'BETWEEN_WAVES'
+  | 'VS_DRAFT_LEVELS'
+  | 'VS_DRAFT_WEAPON'
+  | 'VS_CARNIVAL_SHOP'
+  | 'VS_END'
   | 'VICTORY'
   | 'GAME_OVER';
 
-export type GameMode = 'standard' | 'blob_madness';
+export type GameMode =
+  | 'standard'
+  | 'blob_madness'
+  | 'mirror_arena'
+  | 'junkyard'
+  | 'gym'
+  | 'vs'
+  | 'boss_rush';
 
-export type ArenaShape = 'standard' | 'cage' | 'meadow' | 'corridor' | 'circle' | 'pillars';
+export type VsMatchFormat = 'brawl' | '2v2';
+
+export type BossArchetypeId =
+  | 'melon_monarch'
+  | 'bramble_king'
+  | 'cinder_sovereign'
+  | 'storm_conductor'
+  | 'eclipse_warden'
+  | 'abyssal_apex'
+  | 'king_blobfish'
+  | 'prism_sovereign'
+  | 'old_mech'
+  | 'big_al'
+  | 'chrono_rind';
+
+export interface BossArchetypeDef {
+  id: BossArchetypeId;
+  name: string;
+  radius: number;
+  hpMult: number;
+  speed: number;
+  accentColor: string;
+  signature: string;
+  musicTrack: 'boss' | 'big_al' | 'chrono_rind';
+  dangerOrigin?: DangerLevel;
+  modeOrigin?: 'blob_madness' | 'mirror_arena' | 'junkyard' | 'gym' | 'boss_rush';
+}
+
+export type ArenaShape =
+  | 'standard'
+  | 'cage'
+  | 'meadow'
+  | 'corridor'
+  | 'circle'
+  | 'pillars'
+  | 'mirror_maze'
+  | 'junkyard'
+  | 'gym'
+  | 'colosseum'
+  | 'boss_rush';
 
 export type WeaponSetId =
   | 'melon'
@@ -21,7 +71,8 @@ export type WeaponSetId =
   | 'arcane'
   | 'mechanical'
   | 'fire'
-  | 'shadow';
+  | 'shadow'
+  | 'mystery';
 
 export type CharacterId =
   // Starter Beginners (6 unlocked from the start)
@@ -82,7 +133,17 @@ export type CharacterId =
   | 'hex_cat'
   | 'omen_melon'
   // Turn 5 Special Blob Madness reward
-  | 'blobit';
+  | 'blobit'
+  // Turn 7 Bonus characters
+  | 'hypersonic'
+  | 'phantasm'
+  | 'new_mech'
+  // Turn 8 Bonus character
+  | 'gym_bro_cat'
+  // Turn 9 VS Mode reward
+  | 'trickster'
+  // Turn 10 Boss Rush reward
+  | 'final_melon';
 
 export type WeaponId =
   // Original 12
@@ -117,7 +178,9 @@ export type WeaponId =
   | 'eclipse_dagger'
   | 'soul_lantern'
   // Blobit exclusive
-  | 'volleyball';
+  | 'volleyball'
+  // Trickster exclusive
+  | 'deck_of_cards';
 
 export type StructureId =
   | 'mine_layer'
@@ -136,7 +199,36 @@ export type ArchitectItemId =
   | 'arch_titanium_hull'
   | 'arch_piercing_cores'
   | 'arch_repair_bots'
-  | 'arch_nuclear_core';
+  | 'arch_nuclear_core'
+  // 5 new common balanced Architect items
+  | 'arch_brass_bolts'
+  | 'arch_rubber_mounts'
+  | 'arch_sight_glass'
+  | 'arch_patch_kit'
+  | 'arch_copper_winding';
+
+export type FunAbilityId =
+  | 'confetti_blink'
+  | 'pie_toss'
+  | 'bouncy_balloon'
+  | 'banana_peel'
+  | 'sparkler_spin'
+  | 'springboard_slam'
+  | 'trick_mirror_clone'
+  | 'firework_volley'
+  | 'cannonball_meteor'
+  | 'big_top_timestop';
+
+export interface FunAbilityDef {
+  id: FunAbilityId;
+  name: string;
+  tier: 2 | 3 | 4;
+  cooldown: number;
+  color: string;
+  shortDesc: string;
+  detailDesc: string;
+  icon: 'confetti' | 'pie' | 'balloon' | 'banana' | 'sparkler' | 'spring' | 'mirror' | 'rocket' | 'meteor' | 'clock';
+}
 
 export type WeaponKind = 'ranged' | 'melee' | 'engineering';
 export type WeaponTier = 1 | 2 | 3 | 4;
@@ -169,6 +261,8 @@ export interface PlayerStats {
   dashCooldownPct: number;  // % faster dash cooldown recovery (higher = shorter cooldown)
   healingBonusPct: number;  // % stronger regen, berries, fountain, and life steal
   curse: number;            // empowers cursed weapons/items & seed drops while edging up danger
+  // Exclusive to Trickster
+  confusion: number;        // % chance on hit to make enemies wander in random directions
 }
 
 export type StatKey = keyof PlayerStats;
@@ -231,7 +325,13 @@ export interface CharacterAccessory {
     | 'bloom'
     | 'hex'
     | 'omen'
-    | 'blobit';
+    | 'blobit'
+    | 'hypersonic'
+    | 'phantasm'
+    | 'new_mech'
+    | 'gym_bro_cat'
+    | 'trickster'
+    | 'final_melon';
 }
 
 export interface CharacterDef {
@@ -280,6 +380,18 @@ export interface CharacterDef {
   overhealShield?: boolean;
   omenDeathBurst?: boolean;
   slimyTrail?: boolean;
+  // Turn 7 flags
+  burningTrail?: boolean;
+  illusionBurst?: boolean;
+  isNewMech?: boolean;
+  // Turn 8 flags
+  gymMuscle?: boolean;
+  // Turn 9 flags
+  isTrickster?: boolean;
+  shopPriceMult?: number;
+  arenaScaleMod?: number; // e.g. +0.16 larger, -0.14 smaller — stacks across multiplayer!
+  // Turn 10 flags
+  isFinalMelon?: boolean;
 }
 
 export interface WeaponSetDef {
@@ -424,6 +536,7 @@ export interface ArchitectItemDef {
       | 'hullShield'
     >
   > & { unlockMortar?: boolean; bonusTier?: boolean };
+  maxCount?: number;
 }
 
 export type ItemIconKey =
@@ -462,17 +575,21 @@ export type ItemIconKey =
   | 'heart_shield'
   | 'wrench'
   | 'idol'
-  | 'phantom';
+  | 'phantom'
+  | 'cards'
+  | 'mask'
+  | 'dice';
 
 export interface PassiveItemDef {
   id: string;
   name: string;
   basePrice: number;
-  tier: WeaponTier; // Single fixed rarity per item! Tier IV is EXCLUSIVELY the 10 scaling items.
+  tier: WeaponTier; // Single fixed rarity per item! Tier IV is EXCLUSIVELY the 10 scaling items (+ Trickster exclusive).
   color: string;
   icon: ItemIconKey;
   shortDesc: string;
   detailDesc: string;
+  exclusiveTo?: CharacterId;
   scalingKey?:
     | 'rind_reactor'
     | 'seed_vault'
@@ -508,9 +625,17 @@ export interface ShopOffer {
   purchased: boolean;
 }
 
+export type DangerHazardType = 'dew' | 'bramble' | 'lava' | 'tesla' | 'frost' | 'void_rift';
+
 export interface DangerDef {
   level: DangerLevel;
   name: string;
+  shortName: string;
+  ruleTitle: string;
+  ruleDesc: string;
+  hazardName: string;
+  hazardDesc: string;
+  hazardType: DangerHazardType;
   enemyHpMult: number;
   enemyDmgMult: number;
   enemySpeedMult: number;
@@ -522,6 +647,13 @@ export interface DangerDef {
   bossName: string;
   bossSignature: string;
   summary: string;
+  themeName: string;
+  bgPrimary: string;
+  bgSecondary: string;
+  accentColor: string;
+  cardBg: string;
+  cardBorder: string;
+  musicTrack: 'd0' | 'd1' | 'd2' | 'd3' | 'd4' | 'd5';
 }
 
 export interface PlayerBindingInfo {
@@ -562,6 +694,76 @@ export interface PlayerHudSnapshot {
   vampireHpGained: number;
   bodyScale: number;
   dodgesCount: number;
+  // Per-player independent economy & leveling (no shared bank in multiplayer)
+  seeds: number;
+  bagSeeds: number;
+  level: number;
+  xp: number;
+  xpToNext: number;
+  mechStage?: 1 | 2 | 3 | 4;
+  skyFlightActive?: boolean;
+  skyFlightReady?: boolean;
+  skyFlightTimer?: number;
+  gymStage?: number;
+  // Turn 9: bans, VS mode, Carnival Fun Shop
+  bannedIds: string[];
+  funAbilityId: FunAbilityId | null;
+  vsTeam: number;
+  vsRoundWins: number;
+  vsDraftLevelsRemaining: number;
+  vsWeaponChoices: WeaponId[];
+  vsPickedWeapon: boolean;
+  vsFunShopOffers: FunAbilityId[];
+  vsFunShopPicked: boolean;
+  vsIsRoundWinner: boolean;
+  vsReady: boolean;
+  // Turn 10: Final Melon boss transformation
+  morphBossId?: BossArchetypeId | null;
+  morphTimer?: number;
+  morphDuration?: number;
+  morphUsedThisWave?: boolean;
+}
+
+export interface SavedPlayerRunState {
+  slot: PlayerSlotIndex;
+  characterId: CharacterId;
+  hp: number;
+  seeds: number;
+  bagSeeds: number;
+  level: number;
+  xp: number;
+  xpToNext: number;
+  kills: number;
+  damageTaken: number;
+  weapons: Array<{ id: WeaponId; tier: WeaponTier }>;
+  items: Record<string, number>;
+  structures: Record<string, number>;
+  permMods: Partial<PlayerStats>;
+  architectTurret: ArchitectTurretState | null;
+  bannedIds: string[];
+  pendingLevelUps: number;
+  shopOffers: ShopOffer[];
+  shopRerollCost: number;
+  levelUpRerollCost: number;
+  tempWaveMeleeBonus: number;
+  vampireHpGained: number;
+  dodgesCount: number;
+  gymMuscleStage: number;
+  mechStage: 1 | 2 | 3 | 4;
+}
+
+export interface SavedRunState {
+  savedAt: number;
+  mode: GameMode;
+  danger: DangerLevel;
+  playerCount: 1 | 2 | 3 | 4;
+  wave: number;
+  phase: 'BETWEEN_WAVES' | 'WAVE_START';
+  runTimeSec: number;
+  totalKills: number;
+  seedSplitCursor: number;
+  isEndless: boolean;
+  players: SavedPlayerRunState[];
 }
 
 export type SaveSlotIndex = 0 | 1 | 2;
@@ -572,6 +774,8 @@ export interface SaveSlotSummary {
   maxDangerUnlocked: DangerLevel;
   totalKills: number;
   totalWins: number;
+  hasSavedRun: boolean;
+  savedRunWave: number;
 }
 
 export interface SaveData {
@@ -602,6 +806,13 @@ export interface SaveData {
   cursedWaveReached: number;
   architectBestWave: number;
   blobMadnessCleared: boolean;
+  mirrorArenaCleared: boolean;
+  junkyardCleared: boolean;
+  gymCleared: boolean;
+  bossRushCleared: boolean;
+  maxSpeedPctReached: number;
+  vsCompletions: number;
+  savedRun: SavedRunState | null;
   // Separate audio flags
   musicMuted: boolean;
   sfxMuted: boolean;
@@ -621,6 +832,7 @@ export interface UnlockEvent {
 
 export interface LobbyConfig {
   mode: GameMode;
+  vsFormat: VsMatchFormat;
   playerCount: 1 | 2 | 3 | 4;
   danger: DangerLevel;
   slots: Array<{
@@ -658,6 +870,8 @@ export interface HudSnapshot {
   bossMaxHp: number;
   bossName: string;
   bossAttackLabel: string;
+  bossPhase: 1 | 2 | 3;
+  bossShieldActive?: boolean;
   players: PlayerHudSnapshot[];
   lobby: LobbyConfig;
   recentUnlocks: UnlockEvent[];
@@ -668,4 +882,12 @@ export interface HudSnapshot {
   activeSaveSlot: SaveSlotIndex;
   saveSlotSummaries: [SaveSlotSummary, SaveSlotSummary, SaveSlotSummary];
   toastText: string | null;
+  // VS Mode & global helpers
+  vsRound: number;
+  vsMaxRounds: number;
+  vsFormat: VsMatchFormat;
+  vsWinnerText: string;
+  vsLastRoundWinners: number[];
+  vsArenaScale: number;
+  inflationMult: number;
 }

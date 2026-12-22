@@ -45,6 +45,13 @@ export function createFreshSave(): SaveData {
     cursedWaveReached: 0,
     architectBestWave: 0,
     blobMadnessCleared: false,
+    mirrorArenaCleared: false,
+    junkyardCleared: false,
+    gymCleared: false,
+    bossRushCleared: false,
+    maxSpeedPctReached: 0,
+    vsCompletions: 0,
+    savedRun: null,
     musicMuted: false,
     sfxMuted: false,
     muted: false,
@@ -137,6 +144,16 @@ function sanitizeSaveData(raw: unknown): SaveData {
     cursedWaveReached: Number(parsed.cursedWaveReached) || 0,
     architectBestWave: Number(parsed.architectBestWave) || 0,
     blobMadnessCleared: Boolean(parsed.blobMadnessCleared),
+    mirrorArenaCleared: Boolean(parsed.mirrorArenaCleared),
+    junkyardCleared: Boolean(parsed.junkyardCleared),
+    gymCleared: Boolean(parsed.gymCleared),
+    bossRushCleared: Boolean(parsed.bossRushCleared),
+    maxSpeedPctReached: Number(parsed.maxSpeedPctReached) || 0,
+    vsCompletions: Math.max(0, Number(parsed.vsCompletions) || 0),
+    savedRun:
+      parsed.savedRun && typeof parsed.savedRun === 'object' && Array.isArray((parsed.savedRun as { players?: unknown }).players)
+        ? (parsed.savedRun as SaveData['savedRun'])
+        : null,
     musicMuted: Boolean(parsed.musicMuted),
     sfxMuted: Boolean(parsed.sfxMuted),
     muted: Boolean(parsed.muted),
@@ -196,6 +213,8 @@ export function getSaveSlotSummaries(): [SaveSlotSummary, SaveSlotSummary, SaveS
       maxDangerUnlocked: s.maxDangerUnlocked,
       totalKills: s.totalKills,
       totalWins: s.totalWins,
+      hasSavedRun: Boolean(s.savedRun),
+      savedRunWave: s.savedRun?.wave ?? 0,
     };
   }) as [SaveSlotSummary, SaveSlotSummary, SaveSlotSummary];
 }
@@ -321,8 +340,18 @@ export function evaluateNewUnlocks(
   if (save.cursedWaveReached >= 14) unlockChar('hex_cat', 'Wave 14 w/ 15+ Curse');
   if (save.cursedWaveReached >= 18) unlockChar('omen_melon', 'Wave 18 w/ 20+ Curse');
   if (save.blobMadnessCleared) unlockChar('blobit', 'Cleared Blob Madness (W10)');
+  if (save.maxSpeedPctReached >= 60) unlockChar('hypersonic', 'Reached +60% Move Speed in a run');
+  if (save.mirrorArenaCleared) unlockChar('phantasm', 'Cleared Mirror Arena (W10)');
+  if (save.junkyardCleared) unlockChar('new_mech', 'Cleared The Junkyard (W10)');
+  if (save.gymCleared) unlockChar('gym_bro_cat', 'Cleared The Gym (W10)');
+  if (save.bossRushCleared) unlockChar('final_melon', 'Cleared Boss Rush (W11)');
+  if (save.vsCompletions >= 5) unlockChar('trickster', 'Completed 5 VS Mode matches');
 
   return events;
+}
+
+export function isBossRushUnlocked(save: SaveData): boolean {
+  return Boolean(save.blobMadnessCleared && save.mirrorArenaCleared && save.junkyardCleared && save.gymCleared);
 }
 
 export function getUnlockProgressText(id: CharacterId, save: SaveData): string {
@@ -382,5 +411,11 @@ export function getUnlockProgressText(id: CharacterId, save: SaveData): string {
     case 'hex_cat': return `Cursed W${Math.min(save.cursedWaveReached, 14)}/14 (15+ Curse)`;
     case 'omen_melon': return `Cursed W${Math.min(save.cursedWaveReached, 18)}/18 (20+ Curse)`;
     case 'blobit': return save.blobMadnessCleared ? 'Unlocked!' : 'Beat Wave 10 of Blob Madness';
+    case 'hypersonic': return save.maxSpeedPctReached >= 60 ? 'Unlocked!' : `Best Move Speed: +${Math.round(save.maxSpeedPctReached)}% / +60%`;
+    case 'phantasm': return save.mirrorArenaCleared ? 'Unlocked!' : 'Beat Wave 10 of Mirror Arena';
+    case 'new_mech': return save.junkyardCleared ? 'Unlocked!' : 'Beat Wave 10 of The Junkyard';
+    case 'gym_bro_cat': return save.gymCleared ? 'Unlocked!' : 'Beat Wave 10 of The Gym';
+    case 'trickster': return save.vsCompletions >= 5 ? 'Unlocked!' : `VS Matches: ${Math.min(save.vsCompletions, 5)}/5`;
+    case 'final_melon': return save.bossRushCleared ? 'Unlocked!' : 'Beat Boss Rush (W11)';
   }
 }

@@ -1,5 +1,5 @@
 import { Infinity as InfinityIcon, RotateCcw, Trophy, Users } from 'lucide-react';
-import { CHARACTER_MAP, TIER_COLORS } from '../game/data';
+import { CHARACTER_MAP, DANGER_MAP, TIER_COLORS } from '../game/data';
 import { CharacterId, HudSnapshot, WeaponTier } from '../game/types';
 import { MelonPortrait } from './MelonPortrait';
 
@@ -16,10 +16,14 @@ export function EndScreen({
   onContinueEndless,
   onSelectCharacters,
 }: EndScreenProps) {
-  const won = snap.phase === 'VICTORY';
+  const isVsEnd = snap.phase === 'VS_END';
+  const won = snap.phase === 'VICTORY' || isVsEnd;
   const minutes = Math.floor(snap.runTimeSec / 60);
   const seconds = Math.floor(snap.runTimeSec % 60);
   const tierLabel = TIER_COLORS[Math.min(4, Math.max(1, snap.highestTierHeld)) as WeaponTier].label;
+  const orderedPlayers = isVsEnd
+    ? [...snap.players].sort((a, b) => b.vsRoundWins - a.vsRoundWins)
+    : snap.players;
 
   return (
     <div className="fixed inset-0 z-30 flex items-center justify-center p-4 bg-[#121417]/90 backdrop-blur-sm overflow-y-auto melon-scroll">
@@ -29,38 +33,60 @@ export function EndScreen({
             won ? 'text-[#f5be41]' : 'text-[#f46868]'
           }`}
         >
-          {won
-            ? snap.mode === 'blob_madness'
-              ? 'Blob Madness Cleared!'
-              : `Danger ${snap.danger} Cleared!`
-            : 'Run Over'}
+          {isVsEnd
+            ? snap.vsWinnerText || 'VS Match Complete!'
+            : won
+              ? snap.mode === 'blob_madness'
+                ? 'Blob Madness Cleared!'
+                : snap.mode === 'mirror_arena'
+                  ? 'Mirror Arena Cleared!'
+                  : snap.mode === 'junkyard'
+                    ? 'The Junkyard Cleared!'
+                    : snap.mode === 'gym'
+                      ? 'The Gym Cleared!'
+                      : snap.mode === 'boss_rush'
+                        ? 'Boss Rush Cleared!'
+                        : `${DANGER_MAP[snap.danger].name} Cleared!`
+              : 'Run Over'}
         </h2>
         <div className="text-sm text-[#a6adb8] mt-1 font-mono-num">
-          Wave {snap.wave}/{snap.maxWaves}
-          <span className="mx-2 text-white/25">·</span>
-          Team Lv {snap.level}
-          <span className="mx-2 text-white/25">·</span>
-          {minutes}:{seconds.toString().padStart(2, '0')}
-          {snap.isNewBestWave && (
-            <span className="ml-2 text-[#6ee755] font-bold">· New Best</span>
+          {isVsEnd ? (
+            <>
+              {snap.vsMaxRounds} Rounds · {snap.vsFormat === '2v2' ? '2v2' : 'Brawl'}
+            </>
+          ) : (
+            <>
+              Wave {snap.wave}/{snap.maxWaves}
+              {snap.players.length === 1 && (
+                <>
+                  <span className="mx-2 text-white/25">·</span>
+                  Lv {snap.level}
+                </>
+              )}
+              <span className="mx-2 text-white/25">·</span>
+              {minutes}:{seconds.toString().padStart(2, '0')}
+              {snap.isNewBestWave && (
+                <span className="ml-2 text-[#6ee755] font-bold">· New Best</span>
+              )}
+            </>
           )}
         </div>
 
         {/* Player Cards Row */}
         <div
           className={`grid gap-2.5 mt-5 ${
-            snap.players.length === 1
+            orderedPlayers.length === 1
               ? 'grid-cols-1 max-w-xs mx-auto'
-              : snap.players.length === 2
+              : orderedPlayers.length === 2
                 ? 'grid-cols-2'
                 : 'grid-cols-2 sm:grid-cols-4'
           }`}
         >
-          {snap.players.map((p) => (
+          {orderedPlayers.map((p, idx) => (
             <div
               key={p.slot}
               className="rounded-xl p-3 bg-[#22252a] border text-center"
-              style={{ borderColor: p.color }}
+              style={{ borderColor: isVsEnd && idx === 0 ? '#f5be41' : p.color }}
             >
               <div className="flex justify-center pt-1">
                 <MelonPortrait characterId={p.characterId} size={44} />
@@ -69,7 +95,9 @@ export function EndScreen({
                 {p.label} · {CHARACTER_MAP[p.characterId].name}
               </div>
               <div className="text-[11px] text-[#9ea5b0] font-mono-num mt-0.5">
-                {p.kills} kills · {p.damageTaken} dmg taken
+                {isVsEnd
+                  ? `${p.vsRoundWins} wins · ${p.damageTaken} dmg taken`
+                  : `LV ${p.level} · ${p.kills} kills · ${p.damageTaken} dmg taken`}
               </div>
             </div>
           ))}
@@ -78,8 +106,10 @@ export function EndScreen({
         {/* Run Summary Stats */}
         <div className="grid grid-cols-3 gap-2.5 mt-4 text-left">
           <div className="bg-[#141619] border border-[#2c3036] rounded-xl p-3">
-            <div className="text-[11px] text-[#8f96a0]">Total Kills</div>
-            <div className="font-mono-num text-xl font-bold text-[#f3f2ee]">{snap.totalKills}</div>
+            <div className="text-[11px] text-[#8f96a0]">{isVsEnd ? 'VS Matches' : 'Total Kills'}</div>
+            <div className="font-mono-num text-xl font-bold text-[#f3f2ee]">
+              {isVsEnd ? snap.save.vsCompletions ?? 0 : snap.totalKills}
+            </div>
           </div>
           <div className="bg-[#141619] border border-[#2c3036] rounded-xl p-3">
             <div className="text-[11px] text-[#8f96a0]">Best Weapon</div>
@@ -87,14 +117,38 @@ export function EndScreen({
           </div>
           <div className="bg-[#141619] border border-[#2c3036] rounded-xl p-3">
             <div className="text-[11px] text-[#8f96a0]">
-              {snap.mode === 'blob_madness' ? 'Special Mode' : 'Danger Tier'}
+              {snap.mode !== 'standard' ? 'Special Mode' : 'Danger Tier'}
             </div>
             <div
               className={`font-mono-num text-xl font-bold ${
-                snap.mode === 'blob_madness' ? 'text-[#ff87c6]' : 'text-[#f46868]'
+                snap.mode === 'vs'
+                  ? 'text-[#d8b4fe]'
+                  : snap.mode === 'blob_madness'
+                    ? 'text-[#ff87c6]'
+                    : snap.mode === 'mirror_arena'
+                      ? 'text-[#8cf5ff]'
+                      : snap.mode === 'junkyard'
+                        ? 'text-[#f5be41]'
+                        : snap.mode === 'gym'
+                          ? 'text-[#ff8a8a]'
+                          : snap.mode === 'boss_rush'
+                            ? 'text-[#ffd166]'
+                            : 'text-[#f46868]'
               }`}
             >
-              {snap.mode === 'blob_madness' ? 'Blob' : `D${snap.danger}`}
+              {snap.mode === 'vs'
+                ? 'VS'
+                : snap.mode === 'blob_madness'
+                  ? 'Blob'
+                  : snap.mode === 'mirror_arena'
+                    ? 'Mirror'
+                    : snap.mode === 'junkyard'
+                      ? 'Junk'
+                      : snap.mode === 'gym'
+                        ? 'Gym'
+                        : snap.mode === 'boss_rush'
+                          ? 'Rush'
+                          : `D${snap.danger}`}
             </div>
           </div>
         </div>
@@ -123,7 +177,7 @@ export function EndScreen({
         )}
 
         <div className="flex flex-col sm:flex-row gap-2.5 mt-6">
-          {won && (
+          {won && !isVsEnd && (
             <button
               onClick={onContinueEndless}
               className="flex-1 inline-flex items-center justify-center gap-2 py-3 px-4 rounded-lg bg-[#f5be41] hover:bg-[#ffca5c] text-[#1a1408] font-display font-bold text-base cursor-pointer whitespace-nowrap"

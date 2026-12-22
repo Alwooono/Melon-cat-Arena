@@ -1,7 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Award, HardDrive, Lock, Music, Music2, Play, RotateCcw, Users, Volume2, VolumeX, Wrench, X } from 'lucide-react';
 import {
   BLOB_MADNESS_WAVES,
+  BOSS_RUSH_WAVES,
+  GYM_WAVES,
+  JUNKYARD_WAVES,
+  MIRROR_ARENA_WAVES,
   ARENA_CONFIGS,
   BASE_STARTING_HP,
   CHARACTER_MAP,
@@ -11,11 +15,12 @@ import {
   GLOBAL_PLAYER_DMG_MULT,
   HP_MOD_SCALE,
   LUCK_MOD_SCALE,
-  PLAYER_BINDINGS,
   STARTER_CHARACTERS,
   WEAPON_MAP,
+  computePlayerStats,
+  getPlayerBinding,
 } from '../game/data';
-import { getUnlockProgressText } from '../game/storage';
+import { getUnlockProgressText, isBossRushUnlocked } from '../game/storage';
 import {
   CharacterId,
   DangerLevel,
@@ -39,6 +44,8 @@ interface TitleScreenProps {
   onSetPlayerCount: (count: 1 | 2 | 3 | 4) => void;
   onSetDanger: (danger: DangerLevel) => void;
   onSetMode: (mode: GameMode) => void;
+  onSetVsFormat: (format: 'brawl' | '2v2') => void;
+  onResumeRun: () => void;
   onSetSlotCharacter: (slot: PlayerSlotIndex, charId: CharacterId) => void;
   onSetSlotWeapon: (slot: PlayerSlotIndex, weaponId: WeaponId) => void;
   onStart: () => void;
@@ -56,6 +63,8 @@ export function TitleScreen({
   onSetPlayerCount,
   onSetDanger,
   onSetMode,
+  onSetVsFormat,
+  onResumeRun,
   onSetSlotCharacter,
   onSetSlotWeapon,
   onStart,
@@ -68,6 +77,102 @@ export function TitleScreen({
   const [hoveredDanger, setHoveredDanger] = useState<DangerLevel | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const [showCredits, setShowCredits] = useState(false);
+  const [slotLocked, setSlotLocked] = useState<[boolean, boolean, boolean, boolean]>([false, false, false, false]);
+  const [slotCursors, setSlotCursors] = useState<[number, number, number, number]>(() => [
+    Math.max(0, CHARACTERS.findIndex((c) => c.id === lobby.slots[0].characterId)),
+    Math.max(0, CHARACTERS.findIndex((c) => c.id === lobby.slots[1].characterId)),
+    Math.max(0, CHARACTERS.findIndex((c) => c.id === lobby.slots[2].characterId)),
+    Math.max(0, CHARACTERS.findIndex((c) => c.id === lobby.slots[3].characterId)),
+  ]);
+  const slotCursorsRef = useRef<[number, number, number, number]>(slotCursors);
+  slotCursorsRef.current = slotCursors;
+
+  const bossRushUnlocked = isBossRushUnlocked(save);
+
+  useEffect(() => {
+    setSlotLocked([false, false, false, false]);
+  }, [lobby.playerCount, lobby.mode]);
+
+  // Auto-start as soon as ALL players lock in during multiplayer (2-4P)!
+  useEffect(() => {
+    if (lobby.playerCount < 2) return;
+    const allLocked = Array.from({ length: lobby.playerCount }).every((_, i) => slotLocked[i]);
+    if (!allLocked) return;
+    const t = window.setTimeout(() => {
+      onStart();
+    }, 180);
+    return () => window.clearTimeout(t);
+  }, [slotLocked, lobby.playerCount, onStart]);
+
+  // Simultaneous per-player keyboard navigation + Dash-key lock-in!
+  useEffect(() => {
+    if (showCredits || confirmReset) return;
+    const cols = 12;
+    const total = CHARACTERS.length;
+    const moveSlot = (slot: PlayerSlotIndex, delta: number) => {
+      if (slotLocked[slot]) return;
+      const nextIdx = (slotCursorsRef.current[slot] + delta + total) % total;
+      const updated: [number, number, number, number] = [...slotCursorsRef.current];
+      updated[slot] = nextIdx;
+      slotCursorsRef.current = updated;
+      setSlotCursors(updated);
+      const targetChar = CHARACTERS[nextIdx];
+      if (targetChar && save.unlockedCharacters.includes(targetChar.id)) {
+        onSetSlotCharacter(slot, targetChar.id);
+      }
+    };
+    const toggleLock = (slot: PlayerSlotIndex) => {
+      const charId = CHARACTERS[slotCursors[slot]]?.id ?? lobby.slots[slot].characterId;
+      if (!save.unlockedCharacters.includes(charId)) return;
+      onSetSlotCharacter(slot, charId);
+      setSlotLocked((prev) => {
+        const next: [boolean, boolean, boolean, boolean] = [...prev];
+        next[slot] = !next[slot];
+        return next;
+      });
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const code = e.code;
+      if (code.startsWith('Arrow')) e.preventDefault();
+      // P1: WASD + L-Shift
+      if (code === 'KeyA') moveSlot(0, -1);
+      else if (code === 'KeyD') moveSlot(0, 1);
+      else if (code === 'KeyW') moveSlot(0, -cols);
+      else if (code === 'KeyS') moveSlot(0, cols);
+      else if (code === 'ShiftLeft') toggleLock(0);
+      // P2: Arrows + R-Shift (2P) OR TFGH + R (3-4P)
+      if (lobby.playerCount === 2) {
+        if (code === 'ArrowLeft') moveSlot(1, -1);
+        else if (code === 'ArrowRight') moveSlot(1, 1);
+        else if (code === 'ArrowUp') moveSlot(1, -cols);
+        else if (code === 'ArrowDown') moveSlot(1, cols);
+        else if (code === 'ShiftRight') toggleLock(1);
+      } else if (lobby.playerCount >= 3) {
+        if (code === 'KeyF') moveSlot(1, -1);
+        else if (code === 'KeyH') moveSlot(1, 1);
+        else if (code === 'KeyT') moveSlot(1, -cols);
+        else if (code === 'KeyG') moveSlot(1, cols);
+        else if (code === 'KeyR') toggleLock(1);
+        // P3: IJKL + U
+        if (code === 'KeyJ') moveSlot(2, -1);
+        else if (code === 'KeyL') moveSlot(2, 1);
+        else if (code === 'KeyI') moveSlot(2, -cols);
+        else if (code === 'KeyK') moveSlot(2, cols);
+        else if (code === 'KeyU') toggleLock(2);
+      }
+      // P4: Arrows + R-Shift (4P)
+      if (lobby.playerCount === 4) {
+        if (code === 'ArrowLeft') moveSlot(3, -1);
+        else if (code === 'ArrowRight') moveSlot(3, 1);
+        else if (code === 'ArrowUp') moveSlot(3, -cols);
+        else if (code === 'ArrowDown') moveSlot(3, cols);
+        else if (code === 'ShiftRight') toggleLock(3);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showCredits, confirmReset, lobby.playerCount, lobby.slots, slotLocked, slotCursors, save.unlockedCharacters, onSetSlotCharacter]);
 
   useEffect(() => {
     if (!showCredits) return;
@@ -84,7 +189,28 @@ export function TitleScreen({
   const inspectedUnlocked = save.unlockedCharacters.includes(inspectedCharId);
   const activeDanger = DANGER_MAP[hoveredDanger ?? lobby.danger];
   const p1Char = CHARACTER_MAP[lobby.slots[0].characterId];
-  const activeArena = ARENA_CONFIGS[p1Char.arenaShape ?? 'standard'];
+  const activeArena =
+    lobby.mode === 'mirror_arena'
+      ? ARENA_CONFIGS.mirror_maze
+      : lobby.mode === 'junkyard'
+        ? ARENA_CONFIGS.junkyard
+        : lobby.mode === 'gym'
+          ? ARENA_CONFIGS.gym
+          : lobby.mode === 'vs'
+            ? ARENA_CONFIGS.colosseum
+            : lobby.mode === 'boss_rush'
+              ? ARENA_CONFIGS.boss_rush
+              : ARENA_CONFIGS[p1Char.arenaShape ?? 'standard'];
+  const stackedArenaScale = Math.max(
+    0.62,
+    Math.min(
+      1.68,
+      Array.from({ length: lobby.playerCount }).reduce<number>(
+        (acc, _, idx) => acc * (CHARACTER_MAP[lobby.slots[idx].characterId].arenaScaleMod ?? 1),
+        1
+      )
+    )
+  );
 
   const handleConfirmReset = () => {
     onResetProgress();
@@ -165,9 +291,9 @@ export function TitleScreen({
                           ? 'text-[#555b65] cursor-not-allowed'
                           : 'text-[#a8afb9] hover:text-white cursor-pointer'
                     }`}
-                    title={locked ? `Win Wave 20 on D${d.level - 1} to unlock` : `${d.name}: ${d.summary}`}
+                    title={locked ? `Win Wave 20 on ${DANGER_MAP[(d.level - 1) as DangerLevel]?.name ?? `D${d.level - 1}`} to unlock` : `${d.name} — ${d.ruleTitle}: ${d.ruleDesc}`}
                   >
-                    {locked ? <Lock size={10} className="inline -mt-0.5 mr-0.5" /> : null}D{d.level}
+                    {locked ? <Lock size={10} className="inline -mt-0.5 mr-0.5" /> : null}D{d.level} {d.shortName}
                   </button>
                 );
               })}
@@ -182,6 +308,69 @@ export function TitleScreen({
                 title="Always unlocked special level: 10 waves of Blobfish enemies in a pink arena. Beat Wave 10 to unlock Blobit!"
               >
                 Blob Madness{save.blobMadnessCleared ? ' ★' : ''}
+              </button>
+              <button
+                onClick={() => onSetMode('mirror_arena')}
+                className={`px-2.5 py-1 rounded-md text-xs font-display font-bold transition-all cursor-pointer whitespace-nowrap ${
+                  lobby.mode === 'mirror_arena'
+                    ? 'bg-[#73e2ff] text-[#092030] shadow-[0_0_12px_rgba(115,226,255,0.5)]'
+                    : 'text-[#9cf2ff] hover:bg-[#73e2ff]/18 hover:text-[#e6fcff]'
+                }`}
+                title="Always unlocked special level: 10 waves of Glass enemies inside a confusing mirror maze. Beat Wave 10 to unlock Phantasm!"
+              >
+                Mirror Arena{save.mirrorArenaCleared ? ' ★' : ''}
+              </button>
+              <button
+                onClick={() => onSetMode('junkyard')}
+                className={`px-2.5 py-1 rounded-md text-xs font-display font-bold transition-all cursor-pointer whitespace-nowrap ${
+                  lobby.mode === 'junkyard'
+                    ? 'bg-[#f5be41] text-[#241806] shadow-[0_0_12px_rgba(245,190,65,0.5)]'
+                    : 'text-[#ffd873] hover:bg-[#f5be41]/18 hover:text-[#fff0bd]'
+                }`}
+                title="Always unlocked special level: 10 waves of Gear & Electronic enemies. Beat The Old Mech to unlock The New Mech!"
+              >
+                The Junkyard{save.junkyardCleared ? ' ★' : ''}
+              </button>
+              <button
+                onClick={() => onSetMode('gym')}
+                className={`px-2.5 py-1 rounded-md text-xs font-display font-bold transition-all cursor-pointer whitespace-nowrap ${
+                  lobby.mode === 'gym'
+                    ? 'bg-[#ef4444] text-white shadow-[0_0_12px_rgba(239,68,68,0.5)]'
+                    : 'text-[#ff8a8a] hover:bg-[#ef4444]/18 hover:text-[#ffd1d1]'
+                }`}
+                title="Always unlocked special level: 10 waves of Gym enemies with treadmills & lifting gear. Beat Big Al to unlock Gym Bro Cat!"
+              >
+                The Gym{save.gymCleared ? ' ★' : ''}
+              </button>
+              <button
+                onClick={() => onSetMode('vs')}
+                className={`px-2.5 py-1 rounded-md text-xs font-display font-bold transition-all cursor-pointer whitespace-nowrap ${
+                  lobby.mode === 'vs'
+                    ? 'bg-[#a855f7] text-white shadow-[0_0_12px_rgba(168,85,247,0.55)]'
+                    : 'text-[#d8b4fe] hover:bg-[#a855f7]/20 hover:text-[#f3e8ff]'
+                }`}
+                title="5-Round Colosseum PvP! Brawl or 2v2 with Carnival Fun Shop. Complete 5 times to unlock Trickster!"
+              >
+                VS Mode
+              </button>
+              <button
+                disabled={!bossRushUnlocked}
+                onClick={() => bossRushUnlocked && onSetMode('boss_rush')}
+                className={`px-2.5 py-1 rounded-md text-xs font-display font-bold transition-all whitespace-nowrap ${
+                  !bossRushUnlocked
+                    ? 'text-[#6c7380] cursor-not-allowed opacity-70'
+                    : lobby.mode === 'boss_rush'
+                      ? 'bg-[#e11d48] text-[#fff8e1] shadow-[0_0_14px_rgba(225,29,72,0.55)] cursor-pointer'
+                      : 'text-[#ffd166] hover:bg-[#e11d48]/20 cursor-pointer'
+                }`}
+                title={
+                  bossRushUnlocked
+                    ? '11-Wave Boss Rush: all 10 classic bosses + Chrono-Rind Sovereign finale! Beat to unlock The Final Melon!'
+                    : 'Clear Blob Madness, Mirror Arena, The Junkyard, and The Gym to unlock Boss Rush!'
+                }
+              >
+                {!bossRushUnlocked ? <Lock size={10} className="inline -mt-0.5 mr-1" /> : null}
+                Boss Rush{save.bossRushCleared ? ' ★' : ''}
               </button>
             </div>
 
@@ -254,12 +443,22 @@ export function TitleScreen({
               </div>
             )}
 
+            {save.savedRun && (
+              <button
+                onClick={onResumeRun}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#f5be41] hover:bg-[#ffd06b] active:scale-[0.98] text-[#1a1408] font-display font-bold text-sm shadow transition-all cursor-pointer whitespace-nowrap"
+                title={`Resume saved run at Wave ${save.savedRun.wave + 1}`}
+              >
+                Resume W{save.savedRun.wave + 1}
+              </button>
+            )}
+
             <button
               onClick={onStart}
               className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-[#7ce85b] hover:bg-[#8ef06f] active:scale-[0.98] text-[#111610] font-display font-bold text-base shadow-[0_4px_16px_rgba(124,232,91,0.3)] transition-all cursor-pointer whitespace-nowrap"
             >
               <Play size={16} fill="currentColor" />
-              Start Run
+              {lobby.mode === 'vs' ? 'Start VS Match' : 'Start Run'}
             </button>
           </div>
         </div>
@@ -338,14 +537,127 @@ export function TitleScreen({
               </span>
             </div>
           </div>
+        ) : lobby.mode === 'mirror_arena' ? (
+          <div className="grid grid-cols-1 lg:grid-cols-[1.1fr_1.1fr_auto] gap-2 px-3.5 py-2 bg-[#142538] border border-[#73e2ff]/55 rounded-xl text-xs items-center">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+              <span className="font-display font-bold text-[#8cf5ff]">
+                Mirror Arena · {MIRROR_ARENA_WAVES} Waves
+              </span>
+              <span className="text-white/25">·</span>
+              <span className="text-[#dafaff]">Locked Mirror Maze · Live Reflections</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0 text-[11px]">
+              <span className="text-[#9cf2ff] font-semibold">Boss: The Prism Sovereign</span>
+              <span className="text-[#c5dceb] truncate">(Mirror Lasers · Decoys · Shard Nova)</span>
+              <span className="text-white/25">·</span>
+              <span className="text-[#8cf5ff] font-semibold">Foes: 5 Glass Creatures</span>
+            </div>
+            <div className="flex items-center gap-2 text-[11px] shrink-0">
+              <span className="text-[#ffe082] font-semibold">
+                {save.mirrorArenaCleared ? 'Unlocked: Phantasm' : 'Unlocks: Phantasm'}
+              </span>
+            </div>
+          </div>
+        ) : lobby.mode === 'junkyard' ? (
+          <div className="grid grid-cols-1 lg:grid-cols-[1.1fr_1.1fr_auto] gap-2 px-3.5 py-2 bg-[#2b2016] border border-[#f5be41]/55 rounded-xl text-xs items-center">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+              <span className="font-display font-bold text-[#ffd873]">
+                The Junkyard · {JUNKYARD_WAVES} Waves
+              </span>
+              <span className="text-white/25">·</span>
+              <span className="text-[#f5dec1]">Gears · Old Microwaves · Vacuum Piles</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0 text-[11px]">
+              <span className="text-[#ffaa44] font-semibold">Boss: The Old Mech</span>
+              <span className="text-[#e6cfb0] truncate">(Missile Arm · Grab &amp; Throw · Sky Crash)</span>
+              <span className="text-white/25">·</span>
+              <span className="text-[#f5be41] font-semibold">Foes: 5 Scrap &amp; Tech Bots</span>
+            </div>
+            <div className="flex items-center gap-2 text-[11px] shrink-0">
+              <span className="text-[#7ce85b] font-semibold">
+                {save.junkyardCleared ? 'Unlocked: The New Mech' : 'Unlocks: The New Mech'}
+              </span>
+            </div>
+          </div>
+        ) : lobby.mode === 'gym' ? (
+          <div className="grid grid-cols-1 lg:grid-cols-[1.1fr_1.1fr_auto] gap-2 px-3.5 py-2 bg-[#251819] border border-[#ef4444]/55 rounded-xl text-xs items-center">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+              <span className="font-display font-bold text-[#ff8a8a]">
+                The Gym · {GYM_WAVES} Waves
+              </span>
+              <span className="text-white/25">·</span>
+              <span className="text-[#f1d6d6]">Treadmills · Squat Racks · Benches &amp; Weights</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0 text-[11px]">
+              <span className="text-[#fbbf24] font-semibold">Boss: Big Al</span>
+              <span className="text-[#f1d6d6] truncate">(Custom Theme · Flex Shield · Barbell Charge)</span>
+              <span className="text-white/25">·</span>
+              <span className="text-[#ff8a8a] font-semibold">Foes: 5 Gym Beasts</span>
+            </div>
+            <div className="flex items-center gap-2 text-[11px] shrink-0">
+              <span className="text-[#7ce85b] font-semibold">
+                {save.gymCleared ? 'Unlocked: Gym Bro Cat' : 'Unlocks: Gym Bro Cat'}
+              </span>
+            </div>
+          </div>
+        ) : lobby.mode === 'vs' ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 bg-[#231630] border border-[#a855f7]/60 rounded-xl text-xs">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <span className="font-display font-bold text-[#e9d5ff]">
+                VS Mode · 5 Rounds · Colosseum Arena
+              </span>
+              <span className="text-white/25">·</span>
+              <span className="text-[#d8b4fe]">
+                10 Tier III–IV Level-Ups · Pick 1 of 8 Tier IV Weapons · +2000% HP (21×) · Carnival Fun Shop for winners
+              </span>
+            </div>
+            {lobby.playerCount === 4 && (
+              <div className="flex items-center gap-1 bg-[#140c1f] border border-[#a855f7]/45 rounded-lg p-0.5 shrink-0">
+                <button
+                  onClick={() => onSetVsFormat('brawl')}
+                  className={`px-2.5 py-1 rounded text-[11px] font-bold cursor-pointer ${
+                    lobby.vsFormat === 'brawl' ? 'bg-[#a855f7] text-white' : 'text-[#d8b4fe] hover:text-white'
+                  }`}
+                >
+                  Brawl (FFA)
+                </button>
+                <button
+                  onClick={() => onSetVsFormat('2v2')}
+                  className={`px-2.5 py-1 rounded text-[11px] font-bold cursor-pointer ${
+                    lobby.vsFormat === '2v2' ? 'bg-[#a855f7] text-white' : 'text-[#d8b4fe] hover:text-white'
+                  }`}
+                >
+                  2v2 Teams
+                </button>
+              </div>
+            )}
+          </div>
+        ) : lobby.mode === 'boss_rush' ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 bg-[#2a0c16] border border-[#ffd166]/65 rounded-xl text-xs">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <span className="font-display font-bold text-[#ffd166]">
+                Boss Rush · {BOSS_RUSH_WAVES} Waves
+              </span>
+              <span className="text-white/25">·</span>
+              <span className="text-[#ffe4e6]">
+                D0–D5 → King Blobfish → Prism Sovereign → Old Mech → Big Al → <strong className="text-[#ffd166]">Chrono-Rind Sovereign</strong>
+              </span>
+            </div>
+            <div className="text-[11px] font-mono-num text-[#ffd166]">
+              Bounty: 500 → 1,400 Seeds · Unlocks The Final Melon
+            </div>
+          </div>
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-[1.2fr_1fr_auto] gap-2 px-3.5 py-2 bg-[#16191e] border border-[#2d323b] rounded-xl text-xs items-center">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
-              <span className="font-mono-num font-bold text-[#f46868]">
-                Danger {activeDanger.level} · {activeDanger.name}
+              <span className="font-display font-bold" style={{ color: activeDanger.accentColor }}>
+                {activeDanger.name}
               </span>
               <span className="text-white/20">·</span>
-              <span className="text-[#c5cbd3]">{activeDanger.summary}</span>
+              <span className="text-[#f3f2ee] font-semibold">{activeDanger.ruleTitle}</span>
+              <span className="text-[#c5cbd3]">{activeDanger.ruleDesc}</span>
+              <span className="text-white/20">·</span>
+              <span className="text-[#ffd166]">{activeDanger.hazardName}</span>
             </div>
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0 text-[11px]">
               <span className="text-[#ff9aa6] font-semibold">
@@ -361,7 +673,10 @@ export function TitleScreen({
               </span>
             </div>
             <div className="flex items-center gap-2 text-[11px] text-[#9aa1ad] shrink-0">
-              <span className="text-[#f5be41] font-semibold">Map (P1): {activeArena.name}</span>
+              <span className="text-[#f5be41] font-semibold">
+                Map (P1): {activeArena.name}
+                {Math.abs(stackedArenaScale - 1) > 0.02 ? ` · ${Math.round(stackedArenaScale * 100)}%` : ''}
+              </span>
             </div>
           </div>
         )}
@@ -380,10 +695,21 @@ export function TitleScreen({
         >
           {Array.from({ length: lobby.playerCount }).map((_, idx) => {
             const slotIdx = idx as PlayerSlotIndex;
-            const binding = PLAYER_BINDINGS[slotIdx];
+            const binding = getPlayerBinding(slotIdx, lobby.playerCount);
             const slotCfg = lobby.slots[slotIdx];
             const charDef = CHARACTER_MAP[slotCfg.characterId];
             const isEditing = safeActiveSlot === slotIdx;
+            const isLockedIn = slotLocked[slotIdx];
+            const cursorChar = CHARACTERS[slotCursors[slotIdx]] ?? charDef;
+            const hoveredForThisSlot = lobby.playerCount >= 2 && isEditing && hoveredCharId ? CHARACTER_MAP[hoveredCharId] : null;
+            const previewChar = hoveredForThisSlot ?? (lobby.playerCount >= 2 ? cursorChar : charDef);
+            const previewUnlocked = save.unlockedCharacters.includes(previewChar.id);
+            const previewStats =
+              lobby.playerCount >= 2
+                ? computePlayerStats(previewChar.id, {}, {}, { wave: 1, teamLevel: 1, weapons: [], structuresCount: 0, tempWaveMeleeBonus: 0, vampireHpGained: 0, hpRatio: 1 })
+                : null;
+            const statFmt = (v: number, pct = false) => `${v > 0 ? `+${v}` : v}${pct ? '%' : ''}`;
+            const statTone = (v: number) => (v > 0 ? 'text-[#6ee755]' : v < 0 ? 'text-[#f46868]' : 'text-[#c9d0da]');
 
             return (
               <div
@@ -391,38 +717,87 @@ export function TitleScreen({
                 onClick={() => setActiveSlot(slotIdx)}
                 className="rounded-xl p-3 bg-gradient-to-b from-[#1e2228] to-[#171a1f] border-2 transition-all cursor-pointer shadow-md"
                 style={{
-                  borderColor: isEditing ? binding.color : '#2f343b',
-                  boxShadow: isEditing ? `0 0 0 1px ${binding.color}40` : undefined,
+                  borderColor: isLockedIn ? '#4ade80' : isEditing ? binding.color : '#2f343b',
+                  boxShadow: isLockedIn
+                    ? '0 0 18px rgba(74, 222, 128, 0.55), inset 0 0 0 1px rgba(74,222,128,0.4)'
+                    : isEditing
+                      ? `0 0 0 1px ${binding.color}40`
+                      : undefined,
                 }}
               >
                 <div className="flex items-center justify-between gap-2 text-[11px] pb-1.5 border-b border-white/8">
-                  <span className="font-mono-num font-bold" style={{ color: binding.color }}>
+                  <span className="font-mono-num font-bold" style={{ color: isLockedIn ? '#4ade80' : binding.color }}>
                     {binding.label} · {binding.moveKeys}
                   </span>
-                  <span className="text-[#8f96a0] font-mono-num">Dash: {binding.dashKey}</span>
+                  <span className={`font-mono-num font-bold ${isLockedIn ? 'text-[#4ade80]' : 'text-[#8f96a0]'}`}>
+                    {isLockedIn ? 'LOCKED · Dash unlocks' : `Lock: ${binding.dashKey}`}
+                  </span>
                 </div>
 
                 <div className="flex items-center gap-3 mt-2">
-                  <MelonPortrait characterId={charDef.id} size={44} />
+                  <MelonPortrait characterId={previewChar.id} size={44} locked={!previewUnlocked} />
                   <div className="min-w-0 flex-1">
                     <div className="font-display font-bold text-base text-[#f3f2ee] truncate">
-                      {charDef.name}
+                      {previewChar.name}
                     </div>
                     <div className="text-[11px] text-[#9ea5b0] truncate">
-                      {charDef.isArchitect
-                        ? 'Mega-Turret · Custom Shop'
-                        : charDef.maxWeapons === 0
-                          ? 'No Weapons (Explodes!)'
-                          : `${charDef.maxWeapons} weapon slots`}
-                      {charDef.bodyScale && charDef.bodyScale !== 1
-                        ? ` · ${charDef.bodyScale}× size`
-                        : ''}
-                      {slotIdx === 0 && charDef.arenaShape && charDef.arenaShape !== 'standard'
-                        ? ` · ${ARENA_CONFIGS[charDef.arenaShape].name}`
+                      {previewUnlocked
+                        ? previewChar.isArchitect
+                          ? 'Mega-Turret · Custom Shop'
+                          : previewChar.isFinalMelon
+                            ? 'Boss Morph (17.5s, 1×/wave) · No Dash'
+                            : previewChar.isNewMech
+                              ? 'No Weapons · Mech Evolution'
+                              : previewChar.burningTrail
+                                ? 'No Weapons · 500% Speed Fire'
+                                : previewChar.maxWeapons === 0
+                                  ? 'No Weapons (Explodes!)'
+                                  : `${previewChar.maxWeapons} weapon slots`
+                        : previewChar.unlockShort}
+                      {previewUnlocked && previewChar.bodyScale && previewChar.bodyScale !== 1
+                        ? ` · ${previewChar.bodyScale}× size`
                         : ''}
                     </div>
                   </div>
                 </div>
+                {lobby.playerCount >= 2 && previewStats && (
+                  <div className="mt-2 pt-1.5 border-t border-white/8">
+                    <div className="grid grid-cols-4 gap-x-2 gap-y-0.5 text-[10px] font-mono-num tabular-nums">
+                      <div className="flex justify-between gap-1">
+                        <span className="text-[#8f96a0]">HP</span>
+                        <span className="text-[#f3f2ee] font-bold">{previewStats.maxHp}</span>
+                      </div>
+                      <div className="flex justify-between gap-1">
+                        <span className="text-[#8f96a0]">DMG</span>
+                        <span className={`font-bold ${statTone(previewStats.damagePct)}`}>{statFmt(previewStats.damagePct, true)}</span>
+                      </div>
+                      <div className="flex justify-between gap-1">
+                        <span className="text-[#8f96a0]">SPD</span>
+                        <span className={`font-bold ${statTone(previewStats.moveSpeedPct)}`}>{statFmt(previewStats.moveSpeedPct, true)}</span>
+                      </div>
+                      <div className="flex justify-between gap-1">
+                        <span className="text-[#8f96a0]">ATK</span>
+                        <span className={`font-bold ${statTone(previewStats.attackSpeedPct)}`}>{statFmt(previewStats.attackSpeedPct, true)}</span>
+                      </div>
+                      <div className="flex justify-between gap-1">
+                        <span className="text-[#8f96a0]">CRT</span>
+                        <span className={`font-bold ${statTone(previewStats.critChance)}`}>{statFmt(previewStats.critChance, true)}</span>
+                      </div>
+                      <div className="flex justify-between gap-1">
+                        <span className="text-[#8f96a0]">ARM</span>
+                        <span className={`font-bold ${statTone(previewStats.armor)}`}>{statFmt(previewStats.armor)}</span>
+                      </div>
+                      <div className="flex justify-between gap-1">
+                        <span className="text-[#8f96a0]">DDG</span>
+                        <span className={`font-bold ${statTone(previewStats.dodge)}`}>{statFmt(previewStats.dodge, true)}</span>
+                      </div>
+                      <div className="flex justify-between gap-1">
+                        <span className="text-[#8f96a0]">LCK</span>
+                        <span className={`font-bold ${statTone(previewStats.luck)}`}>{statFmt(previewStats.luck)}</span>
+                      </div>
+                    </div>
+                  </div>
+                )}
 
                 {/* Starting Weapon Choice / Special Banner */}
                 {charDef.isArchitect ? (
@@ -458,7 +833,11 @@ export function TitleScreen({
                   </div>
                 ) : (
                   <div className="mt-2 px-2.5 py-1.5 rounded-md bg-[#2b1a1e] border border-[#f46868]/40 text-[11px] text-[#ff9aa6]">
-                    Starts unarmed · Explodes on damage taken
+                    {charDef.isNewMech
+                      ? 'Starts unarmed · Right Arm W1 → Left W5 → Legs W10 → Helmet W15'
+                      : charDef.burningTrail
+                        ? 'Starts unarmed · 500% speed + burning fire trail'
+                        : 'Starts unarmed · Explodes on damage taken'}
                   </div>
                 )}
               </div>
@@ -472,8 +851,8 @@ export function TitleScreen({
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#9ea5b0] mb-2">
               <span>
                 Select cat for{' '}
-                <strong style={{ color: PLAYER_BINDINGS[safeActiveSlot].color }}>
-                  {PLAYER_BINDINGS[safeActiveSlot].label}
+                <strong style={{ color: getPlayerBinding(safeActiveSlot, lobby.playerCount).color }}>
+                  {getPlayerBinding(safeActiveSlot, lobby.playerCount).label}
                 </strong>{' '}
                 — hover any cat to inspect stats, turret traits, size & map shape
               </span>
@@ -503,19 +882,42 @@ export function TitleScreen({
                 const isBlobit = c.id === 'blobit';
                 const badgeTag = isBlobit
                   ? 'BLOB'
-                  : c.isArchitect
-                    ? 'ARCH'
-                    : hasSizeMod
-                      ? `${c.bodyScale}×`
-                      : hasMapMod
-                        ? 'MAP'
-                        : isEng
-                          ? 'ENG'
-                          : isSoloUnarmed
-                            ? 'NO W'
-                            : isStarter
-                              ? 'BASIC'
-                              : null;
+                  : c.id === 'hypersonic'
+                    ? 'HYP'
+                    : c.id === 'phantasm'
+                      ? 'MIR'
+                      : c.id === 'new_mech'
+                    ? 'MECH'
+                    : c.id === 'trickster'
+                      ? 'TRK'
+                      : c.id === 'final_melon'
+                        ? 'FIN'
+                        : c.isArchitect
+                          ? 'ARCH'
+                          : hasSizeMod
+                            ? `${c.bodyScale}×`
+                            : hasMapMod
+                              ? 'MAP'
+                              : isEng
+                                ? 'ENG'
+                                : isSoloUnarmed
+                                  ? 'NO W'
+                                  : isStarter
+                                    ? 'BASIC'
+                                    : null;
+                const bestD = unlocked ? save.bestDangerByChar?.[c.id] : undefined;
+                const winBgMap: Record<number, string> = {
+                  0: 'rgba(54, 77, 43, 0.72)',
+                  1: 'rgba(92, 68, 30, 0.78)',
+                  2: 'rgba(78, 38, 66, 0.8)',
+                  3: 'rgba(110, 42, 28, 0.82)',
+                  4: 'rgba(38, 64, 98, 0.84)',
+                  5: 'rgba(118, 86, 22, 0.9)',
+                };
+                const cardStyle =
+                  bestD !== undefined && !isInspected
+                    ? { backgroundColor: winBgMap[bestD] ?? '#21252b', borderColor: DANGER_MAP[Math.min(5, bestD) as DangerLevel].accentColor }
+                    : undefined;
 
                 return (
                   <button
@@ -526,6 +928,7 @@ export function TitleScreen({
                     onClick={() => {
                       if (unlocked) onSetSlotCharacter(safeActiveSlot, c.id);
                     }}
+                    style={cardStyle}
                     className={`relative aspect-square rounded-lg border-2 flex flex-col items-center justify-center p-1 transition-all ${
                       isInspected
                         ? 'bg-[#2a3038] border-[#f5be41] scale-[1.06] z-10 shadow-lg'
@@ -535,7 +938,13 @@ export function TitleScreen({
                             : 'bg-[#21252b] border-[#383e47] hover:border-[#76808e]'
                           : 'bg-[#14171b] border-[#252930] opacity-72'
                     } ${unlocked ? 'cursor-pointer' : 'cursor-help'}`}
-                    title={unlocked ? c.name : `${c.name} — ${c.unlockShort}`}
+                    title={
+                      unlocked
+                        ? bestD !== undefined
+                          ? `${c.name} — Cleared Danger ${bestD}`
+                          : c.name
+                        : `${c.name} — ${c.unlockShort}`
+                    }
                   >
                     <MelonPortrait characterId={c.id} size={30} locked={!unlocked} />
                     {!unlocked && (
@@ -563,15 +972,35 @@ export function TitleScreen({
                     )}
                     {selectedBySlots.length > 0 && (
                       <div className="absolute top-0.5 left-0.5 flex gap-0.5">
-                        {selectedBySlots.map((si) => (
-                          <span
-                            key={si}
-                            className="w-2.5 h-2.5 rounded-full border border-[#101216]"
-                            style={{ backgroundColor: PLAYER_BINDINGS[si].color }}
-                          />
-                        ))}
+                        {selectedBySlots.map((si) => {
+                          const lockedGreen = slotLocked[si];
+                          return (
+                            <span
+                              key={si}
+                              className="w-2.5 h-2.5 rounded-full border"
+                              style={{
+                                backgroundColor: lockedGreen ? '#4ade80' : getPlayerBinding(si as PlayerSlotIndex, lobby.playerCount).color,
+                                borderColor: lockedGreen ? '#dcfce7' : '#101216',
+                                boxShadow: lockedGreen ? '0 0 8px #4ade80' : undefined,
+                              }}
+                            />
+                          );
+                        })}
                       </div>
                     )}
+                    {lobby.playerCount >= 2 &&
+                      Array.from({ length: lobby.playerCount }).some((_, si) => CHARACTERS[slotCursors[si]]?.id === c.id) && (
+                        <div
+                          className="absolute inset-0 rounded-lg pointer-events-none"
+                          style={{
+                            boxShadow: Array.from({ length: lobby.playerCount }).some(
+                              (_, si) => CHARACTERS[slotCursors[si]]?.id === c.id && slotLocked[si]
+                            )
+                              ? 'inset 0 0 0 2px #4ade80, 0 0 12px rgba(74,222,128,0.6)'
+                              : 'inset 0 0 0 2px rgba(255,255,255,0.65)',
+                          }}
+                        />
+                      )}
                   </button>
                 );
               })}

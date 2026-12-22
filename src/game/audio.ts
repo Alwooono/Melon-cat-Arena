@@ -1,4 +1,4 @@
-export type MusicMode = 'off' | 'wave' | 'boss';
+export type MusicMode = 'off' | 'wave' | 'boss' | 'big_al' | 'chrono_rind' | 'd0' | 'd1' | 'd2' | 'd3' | 'd4' | 'd5' | 'carnival' | 'vs';
 
 class SoundEngine {
   private ctx: AudioContext | null = null;
@@ -95,9 +95,24 @@ class SoundEngine {
   private startScheduler() {
     this.stopScheduler();
     if (typeof window === 'undefined') return;
-    // Step cadence: chill-tense groove (~108 BPM eighth notes = 278ms)
-    // vs urgent boss battle (~144 BPM eighth notes = 208ms)
-    const intervalMs = this.musicMode === 'boss' ? 200 : 275;
+    // Step cadence: chill-tense groove (~108 BPM eighth notes = 278ms),
+    // boss battle (~150 BPM = 200ms), Big Al gym boss (~158 BPM = 190ms)
+    const intervalMs =
+      this.musicMode === 'chrono_rind'
+        ? 172
+        : this.musicMode === 'big_al'
+          ? 190
+          : this.musicMode === 'boss' || this.musicMode === 'vs'
+            ? 200
+          : this.musicMode === 'carnival'
+            ? 215
+            : this.musicMode === 'd3'
+              ? 220
+              : this.musicMode === 'd5'
+                ? 210
+                : this.musicMode === 'd4'
+                  ? 250
+                  : 275;
     this.tickMusic();
     this.musicTimer = window.setInterval(() => {
       this.tickMusic();
@@ -163,6 +178,144 @@ class SoundEngine {
       } else {
         this.noiseBurst(0.025, 0.04, 4200, now);
       }
+    } else if (this.musicMode === 'big_al') {
+      // High-energy pumping gym boss theme (E minor power-rock synth anthem, ~158 BPM)
+      const step = this.stepIdx % 16;
+      const bar = Math.floor(this.stepIdx / 16) % 2;
+      // Driving octave power-bass riff (E1/E2 -> G1 -> A1 -> C2/B1)
+      const bassA = [82.41, 164.81, 82.41, 164.81, 98.0, 196.0, 82.41, 164.81, 110.0, 220.0, 110.0, 98.0, 123.47, 110.0, 98.0, 82.41];
+      const bassB = [82.41, 164.81, 82.41, 146.83, 130.81, 130.81, 123.47, 110.0, 98.0, 98.0, 110.0, 123.47, 146.83, 130.81, 123.47, 92.5];
+      const bass = (bar === 0 ? bassA : bassB)[step];
+      this.musicNote(bass, bass * 0.99, 0.16, 'sawtooth', 0.22, now, 520);
+
+      // Punchy gym-synth lead stab riff
+      const leadA = [329.63, 0, 392.0, 329.63, 493.88, 0, 440.0, 392.0, 329.63, 0, 392.0, 440.0, 493.88, 0, 587.33, 493.88];
+      const leadB = [659.25, 0, 587.33, 493.88, 523.25, 0, 493.88, 440.0, 392.0, 0, 440.0, 493.88, 587.33, 493.88, 440.0, 392.0];
+      const lead = (bar === 0 ? leadA : leadB)[step];
+      if (lead > 0) {
+        this.musicNote(lead, lead, 0.145, 'sawtooth', 0.09, now, 1850);
+        this.musicNote(lead * 0.5, lead * 0.5, 0.145, 'square', 0.055, now, 1100);
+      }
+
+      // Power brass flex chords on downbeats
+      if (step === 0 || step === 8) {
+        const root = step === 0 ? 164.81 : bar === 0 ? 196.0 : 220.0;
+        this.musicNote(root, root, 0.52, 'sawtooth', 0.075, now, 900);
+        this.musicNote(root * 1.498, root * 1.498, 0.52, 'sawtooth', 0.06, now, 900);
+        this.musicNote(root * 2, root * 2, 0.42, 'square', 0.032, now, 1200);
+      }
+
+      // Four-on-the-floor heavy kick + double-kick pickup + crisp gym clap
+      if (step % 4 === 0 || step === 14) {
+        this.musicNote(162, 40, 0.115, 'sine', 0.39, now);
+      }
+      if (step % 4 === 2) {
+        this.noiseBurst(0.095, 0.14, 1850, now);
+        this.musicNote(220, 120, 0.065, 'triangle', 0.12, now);
+      } else if (step % 2 === 1) {
+        this.noiseBurst(0.028, 0.055, 5200, now);
+      }
+    } else if (this.musicMode === 'd0') {
+      // Sunlit Garden: breezy cheerful acoustic pluck in F major
+      const step = this.stepIdx % 16;
+      const bass = [87.31, 0, 110, 0, 98, 0, 130.81, 0, 87.31, 0, 116.54, 0, 130.81, 0, 98, 0][step];
+      const lead = [349.23, 0, 440, 523.25, 0, 440, 392, 0, 349.23, 392, 440, 0, 587.33, 523.25, 440, 392][step];
+      if (bass > 0) this.musicNote(bass, bass, 0.25, 'triangle', 0.26, now);
+      if (lead > 0) this.musicNote(lead, lead * 1.002, 0.2, 'sine', 0.13, now);
+      if (step % 4 === 0) this.musicNote(120, 48, 0.09, 'sine', 0.15, now);
+      if (step % 4 === 2) this.noiseBurst(0.025, 0.025, 4200, now);
+    } else if (this.musicMode === 'd1') {
+      // Autumn Orchard: warm folk-minor bounce in A minor
+      const step = this.stepIdx % 16;
+      const bass = [110, 0, 110, 98, 87.31, 0, 98, 0, 110, 0, 130.81, 0, 98, 0, 82.41, 0][step];
+      const lead = [440, 0, 392, 349.23, 329.63, 0, 349.23, 392, 440, 0, 523.25, 493.88, 392, 0, 329.63, 0][step];
+      if (bass > 0) this.musicNote(bass, bass * 0.995, 0.24, 'triangle', 0.3, now, 650);
+      if (lead > 0) this.musicNote(lead, lead, 0.2, 'triangle', 0.11, now, 1800);
+      if (step % 4 === 0) this.musicNote(128, 45, 0.11, 'sine', 0.22, now);
+      if (step % 2 === 1) this.noiseBurst(0.03, 0.03, 3000, now);
+    } else if (this.musicMode === 'd2') {
+      // Twilight Marsh: mysterious swampy pulse in C minor
+      const step = this.stepIdx % 16;
+      const bass = [65.41, 0, 77.78, 0, 65.41, 0, 98, 0, 69.3, 0, 65.41, 0, 58.27, 0, 73.42, 0][step];
+      const marimba = [261.63, 0, 311.13, 0, 392, 311.13, 0, 293.66, 277.18, 0, 261.63, 0, 233.08, 261.63, 0, 196][step];
+      if (bass > 0) this.musicNote(bass, bass * 0.97, 0.32, 'sine', 0.36, now);
+      if (marimba > 0) this.musicNote(marimba, marimba * 0.99, 0.14, 'triangle', 0.13, now, 1100);
+      if (step % 8 === 0) this.musicNote(155.56, 155.56, 0.7, 'sine', 0.06, now);
+      if (step % 4 === 2) this.noiseBurst(0.04, 0.04, 2100, now);
+    } else if (this.musicMode === 'd3') {
+      // Volcanic Foundry: heavy industrial chug in E Phrygian
+      const step = this.stepIdx % 16;
+      const bass = [82.41, 82.41, 87.31, 0, 82.41, 82.41, 98, 0, 82.41, 87.31, 82.41, 0, 73.42, 77.78, 82.41, 0][step];
+      const lead = [329.63, 0, 349.23, 0, 329.63, 392, 440, 0, 349.23, 329.63, 293.66, 0, 246.94, 0, 329.63, 0][step];
+      if (bass > 0) this.musicNote(bass, bass * 0.98, 0.18, 'sawtooth', 0.21, now, 460);
+      if (lead > 0) this.musicNote(lead, lead, 0.15, 'square', 0.06, now, 1250);
+      if (step % 4 === 0) this.musicNote(150, 38, 0.12, 'sine', 0.34, now);
+      if (step % 4 === 2) this.noiseBurst(0.09, 0.12, 1300, now);
+    } else if (this.musicMode === 'd4') {
+      // Frost Citadel: crystalline arpeggios in D minor/Dorian
+      const step = this.stepIdx % 16;
+      const pad = [146.83, 0, 0, 0, 174.61, 0, 0, 0, 164.81, 0, 0, 0, 130.81, 0, 0, 0][step];
+      const chime = [587.33, 698.46, 880, 698.46, 523.25, 659.25, 783.99, 659.25, 587.33, 739.99, 880, 1046.5, 523.25, 587.33, 698.46, 523.25][step];
+      if (pad > 0) this.musicNote(pad, pad, 0.72, 'triangle', 0.18, now, 900);
+      this.musicNote(chime, chime * 1.001, 0.18, 'sine', 0.085, now);
+      if (step % 2 === 0) this.musicNote(chime * 0.5, chime * 0.5, 0.22, 'triangle', 0.04, now, 1800);
+      if (step % 4 === 0) this.musicNote(98, 44, 0.09, 'sine', 0.15, now);
+    } else if (this.musicMode === 'd5') {
+      // Eclipse Sanctum: dark cosmic cathedral synth in C# minor
+      const step = this.stepIdx % 16;
+      const bass = [69.3, 69.3, 0, 69.3, 82.41, 0, 92.5, 87.31, 61.74, 61.74, 0, 73.42, 65.41, 0, 103.83, 92.5][step];
+      const arp = [277.18, 329.63, 415.3, 554.37, 415.3, 329.63, 493.88, 415.3, 246.94, 329.63, 369.99, 493.88, 369.99, 329.63, 415.3, 523.25][step];
+      if (bass > 0) this.musicNote(bass, bass * 0.96, 0.2, 'sawtooth', 0.22, now, 480);
+      this.musicNote(arp, arp, 0.15, 'sawtooth', 0.055, now, 1500);
+      if (step % 8 === 0) {
+        this.musicNote(138.59, 138.59, 0.9, 'triangle', 0.09, now, 700);
+        this.musicNote(207.65, 207.65, 0.9, 'sine', 0.06, now);
+      }
+      if (step % 4 === 0) this.musicNote(155, 36, 0.11, 'sine', 0.34, now);
+      if (step % 4 === 2) this.noiseBurst(0.08, 0.11, 1600, now);
+    } else if (this.musicMode === 'carnival') {
+      // Bouncy playful calliope oom-pah Carnival Fun Shop theme (G major!)
+      const step = this.stepIdx % 16;
+      const oom = [98, 0, 146.83, 0, 110, 0, 164.81, 0, 123.47, 0, 146.83, 0, 130.81, 0, 146.83, 0][step];
+      const pah = [0, 196, 0, 246.94, 0, 220, 0, 261.63, 0, 246.94, 0, 293.66, 0, 261.63, 0, 293.66][step];
+      const calliope = [392, 493.88, 587.33, 493.88, 523.25, 440, 392, 0, 493.88, 587.33, 659.25, 587.33, 523.25, 493.88, 440, 392][step];
+      if (oom > 0) this.musicNote(oom, oom, 0.18, 'triangle', 0.3, now);
+      if (pah > 0) this.musicNote(pah, pah, 0.11, 'square', 0.045, now, 1200);
+      if (calliope > 0) {
+        this.musicNote(calliope, calliope * 1.006, 0.16, 'triangle', 0.12, now);
+        this.musicNote(calliope * 2, calliope * 2.008, 0.12, 'sine', 0.035, now);
+      }
+      if (step % 4 === 0) this.musicNote(140, 52, 0.09, 'sine', 0.18, now);
+      if (step % 4 === 2) this.noiseBurst(0.035, 0.055, 3400, now);
+    } else if (this.musicMode === 'vs') {
+      // Colosseum PvP duel theme — urgent gladiatorial drums & brassy synth
+      const step = this.stepIdx % 16;
+      const bass = [98, 98, 0, 116.54, 130.81, 0, 98, 0, 87.31, 87.31, 0, 98, 110, 0, 123.47, 110][step];
+      const stab = [392, 0, 466.16, 392, 523.25, 0, 466.16, 392, 349.23, 0, 392, 440, 466.16, 0, 523.25, 440][step];
+      if (bass > 0) this.musicNote(bass, bass * 0.98, 0.16, 'sawtooth', 0.21, now, 580);
+      if (stab > 0) this.musicNote(stab, stab, 0.13, 'sawtooth', 0.075, now, 1750);
+      if (step % 4 === 0 || step % 4 === 3) this.musicNote(155, 42, 0.1, 'sine', 0.34, now);
+      if (step % 4 === 2) this.noiseBurst(0.075, 0.12, 1800, now);
+    } else if (this.musicMode === 'chrono_rind') {
+      // Boss Rush W11 finale: relentless clockwork-cathedral crimson titan anthem
+      const step = this.stepIdx % 16;
+      const bar = Math.floor(this.stepIdx / 16) % 2;
+      const bass = bar === 0
+        ? [73.42, 146.83, 73.42, 146.83, 82.41, 164.81, 87.31, 174.61, 69.3, 138.59, 69.3, 138.59, 65.41, 130.81, 82.41, 98.0][step]
+        : [73.42, 73.42, 146.83, 110.0, 92.5, 92.5, 185.0, 110.0, 87.31, 174.61, 82.41, 164.81, 77.78, 155.56, 69.3, 138.59][step];
+      const lead = bar === 0
+        ? [587.33, 440, 554.37, 440, 659.25, 554.37, 698.46, 587.33, 554.37, 440, 523.25, 392, 493.88, 369.99, 554.37, 659.25][step]
+        : [880, 698.46, 659.25, 587.33, 739.99, 587.33, 554.37, 440, 698.46, 587.33, 659.25, 554.37, 783.99, 659.25, 554.37, 440][step];
+      this.musicNote(bass, bass * 0.99, 0.145, 'sawtooth', 0.24, now, 620);
+      this.musicNote(lead, lead, 0.135, step % 2 === 0 ? 'square' : 'sawtooth', 0.085, now, 2200);
+      // Clockwork ticking chime on offbeats
+      if (step % 2 === 1) this.musicNote(step % 4 === 1 ? 1318.5 : 1046.5, 987.77, 0.04, 'triangle', 0.07, now);
+      if (step % 4 === 0) {
+        this.musicNote(146.83, 146.83, 0.55, 'sawtooth', 0.07, now, 540);
+        this.musicNote(220.0, 220.0, 0.55, 'sawtooth', 0.05, now, 540);
+      }
+      if (step % 2 === 0) this.musicNote(160, 34, 0.1, 'sine', 0.36, now);
+      if (step % 4 === 2) this.noiseBurst(0.08, 0.14, 1500, now);
     }
 
     this.stepIdx = (this.stepIdx + 1) % 64;

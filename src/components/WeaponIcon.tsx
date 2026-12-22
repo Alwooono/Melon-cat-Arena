@@ -293,6 +293,21 @@ export function WeaponIcon({ id, tier = 1, size = 40 }: { id: WeaponId; tier?: W
           <circle cx="51" cy="14" r="3" fill={rim} stroke="#14161a" strokeWidth="1.5" />
         </g>
       )}
+      {id === 'deck_of_cards' && (
+        <g>
+          <g transform="rotate(-18 24 34)">
+            <rect x="13" y="13" width="22" height="34" rx="4" fill="#fde68a" stroke="#14161a" strokeWidth="2.4" />
+            <text x="24" y="34" textAnchor="middle" fontSize="14" fontWeight="800" fill="#18181b">♠</text>
+          </g>
+          <g transform="rotate(18 40 34)">
+            <rect x="29" y="13" width="22" height="34" rx="4" fill="#ffe4e6" stroke="#14161a" strokeWidth="2.4" />
+            <text x="40" y="34" textAnchor="middle" fontSize="14" fontWeight="800" fill="#dc2626">♦</text>
+          </g>
+          <rect x="20" y="10" width="24" height="38" rx="4" fill="#fffdf7" stroke="#b91c1c" strokeWidth="2.6" />
+          <rect x="23" y="13" width="18" height="32" rx="2" fill="none" stroke="#d97706" strokeWidth="1.4" />
+          <text x="32" y="34" textAnchor="middle" fontSize="16" fontWeight="900" fill="#dc2626">♥</text>
+        </g>
+      )}
     </svg>
   );
 }
@@ -356,6 +371,11 @@ export function ArchitectItemIcon({ id, size = 36 }: { id: ArchitectItemId; size
     case 'arch_piercing_cores': return <Swords {...props} />;
     case 'arch_repair_bots': return <Wrench {...props} />;
     case 'arch_nuclear_core': return <Atom {...props} />;
+    case 'arch_brass_bolts': return <Cog {...props} />;
+    case 'arch_rubber_mounts': return <Shield {...props} />;
+    case 'arch_sight_glass': return <Gem {...props} />;
+    case 'arch_patch_kit': return <HeartHandshake {...props} />;
+    case 'arch_copper_winding': return <Zap {...props} />;
   }
 }
 
@@ -398,6 +418,9 @@ export function ItemIcon({ icon, color, size = 24 }: { icon: ItemIconKey; color:
     case 'heart_shield': return <HeartHandshake {...props} />;
     case 'wrench': return <Wrench {...props} />;
     case 'phantom': return <Ghost {...props} />;
+    case 'cards': return <Sparkles {...props} />;
+    case 'mask': return <Ghost {...props} />;
+    case 'dice': return <Atom {...props} />;
     default: return <Sparkles {...props} />;
   }
 }

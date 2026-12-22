@@ -313,6 +313,56 @@ export function MelonPortrait({ characterId, size = 64, locked = false, classNam
               <circle cx="36.9" cy="16.9" r="0.7" fill="#ffffff" />
             </g>
           )}
+          {acc.badgeType === 'hypersonic' && (
+            <g>
+              <path d="M12 22 L28 10 L24 18 L42 6 L34 19 L52 13 L30 27 Z" fill="#38bdf8" stroke="#082f49" strokeWidth="2" strokeLinejoin="round" />
+              <path d="M22 20 L34 12 L31 18 L44 13" fill="none" stroke="#fff080" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+            </g>
+          )}
+          {acc.badgeType === 'phantasm' && (
+            <g>
+              <ellipse cx="22" cy="16" rx="9" ry="7" fill="#9cf2ff" fillOpacity="0.82" stroke="#1b2c47" strokeWidth="1.8" />
+              <ellipse cx="42" cy="16" rx="9" ry="7" fill="#d19cff" fillOpacity="0.82" stroke="#1b2c47" strokeWidth="1.8" />
+              <circle cx="20" cy="15" r="1.8" fill="#1b2c47" />
+              <circle cx="24" cy="15" r="1.8" fill="#1b2c47" />
+              <circle cx="40" cy="15" r="1.8" fill="#1b2c47" />
+              <circle cx="44" cy="15" r="1.8" fill="#1b2c47" />
+            </g>
+          )}
+          {acc.badgeType === 'new_mech' && (
+            <g>
+              <path d="M16 25 Q16 9 32 9 Q48 9 48 25 Z" fill="#798694" stroke="#1b1714" strokeWidth="2.4" strokeLinejoin="round" />
+              <rect x="22" y="15" width="20" height="6" rx="2" fill="#ffaa33" stroke="#1b1714" strokeWidth="1.6" />
+              <rect x="44" y="18" width="9" height="7" rx="2" fill="#d98934" stroke="#1b1714" strokeWidth="1.6" />
+            </g>
+          )}
+          {acc.badgeType === 'gym_bro_cat' && (
+            <g>
+              <rect x="14" y="17" width="36" height="8" rx="3" fill="#ef4444" stroke="#1b120c" strokeWidth="2" />
+              <rect x="17" y="20" width="30" height="2.2" fill="#ffffff" />
+              <rect x="18" y="6" width="28" height="4" rx="1.5" fill="#cbd5e1" stroke="#0f172a" strokeWidth="1.5" />
+              <rect x="12" y="2" width="6" height="12" rx="1.5" fill="#1e293b" stroke="#0f172a" strokeWidth="1.2" />
+              <rect x="46" y="2" width="6" height="12" rx="1.5" fill="#1e293b" stroke="#0f172a" strokeWidth="1.2" />
+            </g>
+          )}
+          {acc.badgeType === 'trickster' && (
+            <g>
+              <path d="M16 25 Q10 8 24 14 L32 4 L40 14 Q54 8 48 25 Z" fill="#a855f7" stroke="#1b120c" strokeWidth="2.2" strokeLinejoin="round" />
+              <path d="M32 4 L40 14 Q54 8 48 25 L32 25 Z" fill="#ec4899" stroke="#1b120c" strokeWidth="2" strokeLinejoin="round" />
+              <circle cx="14" cy="10" r="3.5" fill="#ffd166" stroke="#1b120c" strokeWidth="1.5" />
+              <circle cx="50" cy="10" r="3.5" fill="#ffd166" stroke="#1b120c" strokeWidth="1.5" />
+              <circle cx="32" cy="4" r="3.2" fill="#fffdf7" stroke="#1b120c" strokeWidth="1.5" />
+            </g>
+          )}
+          {acc.badgeType === 'final_melon' && (
+            <g>
+              <path d="M11 26 L15 8 L25 18 L32 4 L39 18 L49 8 L53 26 Z" fill="#ffd166" stroke="#1b120c" strokeWidth="2.2" strokeLinejoin="round" />
+              <circle cx="32" cy="19" r="4.2" fill="#e11d48" stroke="#1b120c" strokeWidth="1.6" />
+              <circle cx="21" cy="21" r="2.5" fill="#38bdf8" stroke="#1b120c" strokeWidth="1.2" />
+              <circle cx="43" cy="21" r="2.5" fill="#a855f7" stroke="#1b120c" strokeWidth="1.2" />
+              <circle cx="32" cy="4" r="2.6" fill="#fffdf7" stroke="#1b120c" strokeWidth="1.4" />
+            </g>
+          )}
         </svg>
       )}
 

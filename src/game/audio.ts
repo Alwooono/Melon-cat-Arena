@@ -14,6 +14,8 @@ class SoundEngine {
   private lastPickupTime = 0;
   private lastShotTime = 0;
   private lastHitTime = 0;
+  private lastBurnTime = 0;
+  private lastPourTime = 0;
 
   setMuted(muted: boolean) {
     this.musicMuted = muted;
@@ -102,8 +104,10 @@ class SoundEngine {
         ? 172
         : this.musicMode === 'big_al'
           ? 190
-          : this.musicMode === 'boss' || this.musicMode === 'vs'
-            ? 200
+          : this.musicMode === 'vs'
+            ? 168
+            : this.musicMode === 'boss'
+              ? 200
           : this.musicMode === 'carnival'
             ? 215
             : this.musicMode === 'd3'
@@ -288,14 +292,36 @@ class SoundEngine {
       if (step % 4 === 0) this.musicNote(140, 52, 0.09, 'sine', 0.18, now);
       if (step % 4 === 2) this.noiseBurst(0.035, 0.055, 3400, now);
     } else if (this.musicMode === 'vs') {
-      // Colosseum PvP duel theme — urgent gladiatorial drums & brassy synth
+      // Unique high-tempo VS Arena duel anthem (F# minor electronic breakbeat + brass stabs + laser arp)
       const step = this.stepIdx % 16;
-      const bass = [98, 98, 0, 116.54, 130.81, 0, 98, 0, 87.31, 87.31, 0, 98, 110, 0, 123.47, 110][step];
-      const stab = [392, 0, 466.16, 392, 523.25, 0, 466.16, 392, 349.23, 0, 392, 440, 466.16, 0, 523.25, 440][step];
-      if (bass > 0) this.musicNote(bass, bass * 0.98, 0.16, 'sawtooth', 0.21, now, 580);
-      if (stab > 0) this.musicNote(stab, stab, 0.13, 'sawtooth', 0.075, now, 1750);
-      if (step % 4 === 0 || step % 4 === 3) this.musicNote(155, 42, 0.1, 'sine', 0.34, now);
-      if (step % 4 === 2) this.noiseBurst(0.075, 0.12, 1800, now);
+      const bar = Math.floor(this.stepIdx / 16) % 2;
+      const bassA = [92.5, 0, 185.0, 92.5, 110.0, 0, 92.5, 123.47, 73.42, 0, 146.83, 73.42, 82.41, 110.0, 92.5, 0];
+      const bassB = [92.5, 185.0, 0, 110.0, 123.47, 0, 138.59, 123.47, 110.0, 0, 164.81, 146.83, 123.47, 110.0, 98.0, 92.5];
+      const bass = (bar === 0 ? bassA : bassB)[step];
+      if (bass > 0) this.musicNote(bass, bass * 0.99, 0.14, 'sawtooth', 0.24, now, 740);
+
+      const leadA = [369.99, 0, 554.37, 493.88, 440.0, 0, 554.37, 659.25, 739.99, 0, 659.25, 554.37, 493.88, 440.0, 554.37, 0];
+      const leadB = [739.99, 659.25, 0, 554.37, 659.25, 739.99, 880.0, 0, 830.61, 739.99, 659.25, 554.37, 493.88, 554.37, 659.25, 493.88];
+      const lead = (bar === 0 ? leadA : leadB)[step];
+      if (lead > 0) {
+        this.musicNote(lead, lead, 0.13, 'square', 0.08, now, 2100);
+        this.musicNote(lead * 0.5, lead * 0.5, 0.12, 'sawtooth', 0.045, now, 1100);
+      }
+
+      // Syncopated arena arp sparkle
+      const arp = [739.99, 880.0, 1108.73, 1479.98][step % 4];
+      if (step % 2 === 1) this.musicNote(arp, arp * 1.01, 0.06, 'triangle', 0.035, now);
+
+      // Punchy breakbeat kick + rimshot clap + crisp hats
+      if (step === 0 || step === 6 || step === 10) {
+        this.musicNote(165, 36, 0.11, 'sine', 0.36, now);
+      }
+      if (step === 4 || step === 12) {
+        this.noiseBurst(0.085, 0.14, 2100, now);
+        this.musicNote(260, 130, 0.05, 'triangle', 0.1, now);
+      } else {
+        this.noiseBurst(0.022, 0.045, 5600, now);
+      }
     } else if (this.musicMode === 'chrono_rind') {
       // Boss Rush W11 finale: relentless clockwork-cathedral crimson titan anthem
       const step = this.stepIdx % 16;
@@ -452,6 +478,115 @@ class SoundEngine {
 
   playKill() {
     this.tone(280 + Math.random() * 90, 520, 0.09, 'triangle', 0.05);
+  }
+
+  playBurnCrackle(isDouble = false) {
+    const nowMs = performance.now();
+    if (nowMs - this.lastBurnTime < (isDouble ? 85 : 135)) return;
+    this.lastBurnTime = nowMs;
+    if (this.sfxMuted || !this.ctx || !this.sfxGain) return;
+    const now = this.ctx.currentTime;
+    const dur = isDouble ? 0.14 : 0.095;
+    const bufferSize = Math.max(1, Math.floor(this.ctx.sampleRate * dur));
+    const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      // Sparse sharp crackle spikes over warm hiss
+      const spike = Math.random() < (isDouble ? 0.065 : 0.035) ? 1.0 : 0.22;
+      data[i] = (Math.random() * 2 - 1) * spike;
+    }
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = buffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(isDouble ? 1900 + Math.random() * 900 : 1400 + Math.random() * 650, now);
+    bp.Q.setValueAtTime(1.1, now);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(isDouble ? 0.11 : 0.065, now + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    noise.connect(bp);
+    bp.connect(gain);
+    gain.connect(this.sfxGain);
+    noise.start(now);
+    noise.stop(now + dur + 0.02);
+    if (isDouble) {
+      this.tone(180 + Math.random() * 70, 95, 0.11, 'sawtooth', 0.028);
+    }
+  }
+
+  playGasPour() {
+    const nowMs = performance.now();
+    if (nowMs - this.lastPourTime < 150) return;
+    this.lastPourTime = nowMs;
+    this.tone(240 + Math.random() * 80, 150, 0.08, 'sine', 0.038);
+    this.tone(360 + Math.random() * 90, 220, 0.07, 'triangle', 0.024, 0.04);
+  }
+
+  playPotionSplash(kind: 'heal' | 'acid' | 'frost' | 'volatile') {
+    if (kind === 'heal') {
+      this.tone(520, 880, 0.13, 'sine', 0.045);
+      this.tone(780, 1040, 0.14, 'triangle', 0.032, 0.04);
+    } else if (kind === 'acid') {
+      this.tone(310, 140, 0.14, 'sawtooth', 0.038);
+      this.tone(620, 390, 0.08, 'triangle', 0.022, 0.03);
+    } else if (kind === 'frost') {
+      this.tone(1180, 1680, 0.1, 'sine', 0.04);
+      this.tone(860, 1320, 0.12, 'triangle', 0.028, 0.03);
+    } else {
+      this.tone(220, 90, 0.16, 'square', 0.045);
+      this.tone(640, 180, 0.12, 'sawtooth', 0.032, 0.03);
+    }
+  }
+
+  playSignatureAbility(kind: 'drop_beat' | 'polarity_flip' | 'thousand_fold' | 'oven_dome' | 'oven_ding' | 'tidal_surge' | 'eclipse_lens' | 'bass_drop' | 'burrow' | 'erupt' | 'refract' | 'cannon' | 'paper' | 'symphony') {
+    switch (kind) {
+      case 'drop_beat':
+      case 'symphony':
+        this.tone(262, 262, 0.18, 'triangle', 0.05);
+        this.tone(330, 330, 0.18, 'triangle', 0.042, 0.03);
+        this.tone(392, 524, 0.22, 'sine', 0.045, 0.06);
+        break;
+      case 'polarity_flip':
+        this.tone(180, 520, 0.14, 'sawtooth', 0.042);
+        this.tone(420, 190, 0.16, 'sine', 0.045, 0.05);
+        break;
+      case 'thousand_fold':
+      case 'paper':
+        this.tone(1280, 540, 0.07, 'triangle', 0.035);
+        this.tone(920, 380, 0.06, 'sine', 0.025, 0.03);
+        break;
+      case 'oven_dome':
+        this.tone(540, 420, 0.12, 'sine', 0.04);
+        this.tone(680, 680, 0.08, 'square', 0.025, 0.05);
+        break;
+      case 'oven_ding':
+        this.tone(1568, 1560, 0.34, 'sine', 0.068);
+        this.tone(3136, 3120, 0.22, 'triangle', 0.032);
+        break;
+      case 'tidal_surge':
+        this.tone(180, 95, 0.2, 'sawtooth', 0.048);
+        this.tone(420, 220, 0.18, 'triangle', 0.032, 0.04);
+        break;
+      case 'eclipse_lens':
+      case 'refract':
+        this.tone(980, 1480, 0.14, 'sine', 0.042);
+        this.tone(1320, 1960, 0.16, 'triangle', 0.03, 0.04);
+        break;
+      case 'bass_drop':
+        this.tone(140, 42, 0.28, 'sawtooth', 0.065);
+        this.tone(90, 38, 0.26, 'square', 0.042, 0.03);
+        break;
+      case 'burrow':
+        this.tone(150, 72, 0.18, 'square', 0.045);
+        this.tone(110, 60, 0.16, 'sawtooth', 0.035, 0.05);
+        break;
+      case 'erupt':
+      case 'cannon':
+        this.tone(130, 38, 0.24, 'sawtooth', 0.072);
+        this.tone(280, 75, 0.18, 'square', 0.04, 0.02);
+        break;
+    }
   }
 
   playPickup() {

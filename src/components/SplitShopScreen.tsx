@@ -169,26 +169,36 @@ export function SplitShopScreen({
         else if (code === 'ArrowUp') { e.preventDefault(); moveSlot(1, -2); }
         else if (code === 'ArrowDown') { e.preventDefault(); moveSlot(1, 2); }
         else if (code === 'ShiftRight') { e.preventDefault(); confirmSlot(1); }
-      } else if (count >= 3) {
+      } else if (count === 3) {
         if (code === 'KeyF') { e.preventDefault(); moveSlot(1, -1); }
         else if (code === 'KeyH') { e.preventDefault(); moveSlot(1, 1); }
         else if (code === 'KeyT') { e.preventDefault(); moveSlot(1, -2); }
         else if (code === 'KeyG') { e.preventDefault(); moveSlot(1, 2); }
         else if (code === 'KeyR') { e.preventDefault(); confirmSlot(1); }
-        // P3: IJKL + U
-        if (code === 'KeyJ') { e.preventDefault(); moveSlot(2, -1); }
+        // P3 in 3P mode: Arrows + ShiftRight
+        else if (code === 'ArrowLeft') { e.preventDefault(); moveSlot(2, -1); }
+        else if (code === 'ArrowRight') { e.preventDefault(); moveSlot(2, 1); }
+        else if (code === 'ArrowUp') { e.preventDefault(); moveSlot(2, -2); }
+        else if (code === 'ArrowDown') { e.preventDefault(); moveSlot(2, 2); }
+        else if (code === 'ShiftRight') { e.preventDefault(); confirmSlot(2); }
+      } else if (count >= 4) {
+        if (code === 'KeyF') { e.preventDefault(); moveSlot(1, -1); }
+        else if (code === 'KeyH') { e.preventDefault(); moveSlot(1, 1); }
+        else if (code === 'KeyT') { e.preventDefault(); moveSlot(1, -2); }
+        else if (code === 'KeyG') { e.preventDefault(); moveSlot(1, 2); }
+        else if (code === 'KeyR') { e.preventDefault(); confirmSlot(1); }
+        // P3 in 4P mode: IJKL + U
+        else if (code === 'KeyJ') { e.preventDefault(); moveSlot(2, -1); }
         else if (code === 'KeyL') { e.preventDefault(); moveSlot(2, 1); }
         else if (code === 'KeyI') { e.preventDefault(); moveSlot(2, -2); }
         else if (code === 'KeyK') { e.preventDefault(); moveSlot(2, 2); }
         else if (code === 'KeyU') { e.preventDefault(); confirmSlot(2); }
-        // P4: Arrows + ShiftRight
-        if (count >= 4) {
-          if (code === 'ArrowLeft') { e.preventDefault(); moveSlot(3, -1); }
-          else if (code === 'ArrowRight') { e.preventDefault(); moveSlot(3, 1); }
-          else if (code === 'ArrowUp') { e.preventDefault(); moveSlot(3, -2); }
-          else if (code === 'ArrowDown') { e.preventDefault(); moveSlot(3, 2); }
-          else if (code === 'ShiftRight') { e.preventDefault(); confirmSlot(3); }
-        }
+        // P4 in 4P mode: Arrows + ShiftRight
+        else if (code === 'ArrowLeft') { e.preventDefault(); moveSlot(3, -1); }
+        else if (code === 'ArrowRight') { e.preventDefault(); moveSlot(3, 1); }
+        else if (code === 'ArrowUp') { e.preventDefault(); moveSlot(3, -2); }
+        else if (code === 'ArrowDown') { e.preventDefault(); moveSlot(3, 2); }
+        else if (code === 'ShiftRight') { e.preventDefault(); confirmSlot(3); }
       }
     };
 
@@ -296,33 +306,50 @@ export function SplitShopScreen({
           </div>
         </div>
 
-        {/* Simultaneous Active Player Panels (1P wide | 2P side-by-side | 3–4P 2×2 grid!) */}
+        {/* Simultaneous Active Player Panels (1P wide | 2P side-by-side | 3P 3-column | 4P explicit TL/BL/TR/BR!) */}
         <div
           className={`grid gap-2.5 flex-1 min-h-0 ${
-            count >= 2 ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1'
+            count === 3
+              ? 'grid-cols-1 md:grid-cols-3'
+              : count === 4
+                ? 'grid-cols-1 md:grid-cols-2 md:grid-rows-2'
+                : count === 2
+                  ? 'grid-cols-1 md:grid-cols-2'
+                  : 'grid-cols-1'
           }`}
         >
           {snap.players.map((p) => {
             const binding = getPlayerBinding(p.slot, count as 1 | 2 | 3 | 4);
+            const cornerClass =
+              count === 4
+                ? p.slot === 0
+                  ? 'md:col-start-1 md:row-start-1'
+                  : p.slot === 1
+                    ? 'md:col-start-1 md:row-start-2'
+                    : p.slot === 2
+                      ? 'md:col-start-2 md:row-start-1'
+                      : 'md:col-start-2 md:row-start-2'
+                : '';
             return (
-              <PlayerShopPanel
-                key={p.slot}
-                p={p}
-                seeds={p.seeds}
-                isSplitTwo={count === 2}
-                isCompactFour={isCompactFour}
-                cursorIdx={cursors[p.slot]}
-                moveKeysLabel={binding.moveKeys}
-                confirmKeyLabel={binding.dashKey}
-                onChooseLevelUp={onChooseLevelUp}
-                onRerollLevelUp={onRerollLevelUp}
-                onBuy={onBuy}
-                onToggleLock={onToggleLock}
-                onToggleBan={onToggleBan}
-                onRerollShop={onRerollShop}
-                onCombine={onCombine}
-                onSell={onSell}
-              />
+              <div key={p.slot} className={`min-h-0 min-w-0 flex flex-col ${cornerClass}`}>
+                <PlayerShopPanel
+                  p={p}
+                  seeds={p.seeds}
+                  isSplitTwo={count === 2}
+                  isCompactFour={isCompactFour}
+                  cursorIdx={cursors[p.slot]}
+                  moveKeysLabel={binding.moveKeys}
+                  confirmKeyLabel={binding.dashKey}
+                  onChooseLevelUp={onChooseLevelUp}
+                  onRerollLevelUp={onRerollLevelUp}
+                  onBuy={onBuy}
+                  onToggleLock={onToggleLock}
+                  onToggleBan={onToggleBan}
+                  onRerollShop={onRerollShop}
+                  onCombine={onCombine}
+                  onSell={onSell}
+                />
+              </div>
             );
           })}
         </div>

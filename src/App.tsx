@@ -198,7 +198,7 @@ export default function App() {
                 ) : snap.mode === 'vs' ? (
                   <>
                     <span className="text-[#d8b4fe]">VS COLOSSEUM</span>{' '}
-                    R{snap.vsRound}/{snap.vsMaxRounds} · {snap.vsFormat === '2v2' ? '2v2' : 'BRAWL'}
+                    R{snap.vsRound}/{snap.vsMaxRounds} · {snap.vsFormat === 'brawl' ? 'BRAWL' : snap.vsFormat.toUpperCase()}
                   </>
                 ) : (
                   <>
@@ -386,6 +386,7 @@ export default function App() {
           onSetDanger={(d) => engineRef.current?.setDanger(d)}
           onSetMode={(m) => engineRef.current?.setMode(m)}
           onSetVsFormat={(f) => engineRef.current?.setVsFormat(f)}
+          onSetVsCustomTeam={(slot, team) => engineRef.current?.setVsCustomTeam(slot, team)}
           onResumeRun={() => engineRef.current?.resumeSavedRun()}
           onSetSlotCharacter={(slot, cid) => engineRef.current?.setSlotCharacter(slot, cid)}
           onSetSlotWeapon={(slot, wid) => engineRef.current?.setSlotWeapon(slot, wid)}

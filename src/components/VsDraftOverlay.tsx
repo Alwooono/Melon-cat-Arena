@@ -21,7 +21,7 @@ export function VsDraftOverlay({ snap, onPickLevel, onPickWeapon }: VsDraftOverl
             {isLevels ? 'VS Draft — 10 Tier III–IV Level-Ups' : 'VS Draft — Choose Tier IV Weapon'}
           </h1>
           <p className="text-xs text-[#d6c7a9] mt-0.5 tabular-nums">
-            {snap.vsFormat === '2v2' ? '2v2 Team Battle' : 'Free-for-All Brawl'} · {snap.vsMaxRounds} Rounds · 26× HP · No HP Regen
+            {snap.vsFormat === 'brawl' ? 'Free-for-All Brawl' : `${snap.vsFormat} Team Battle`} · {snap.vsMaxRounds} Rounds · 21× HP (+2000%) · Brotato Regen
           </p>
         </div>
         <div className="text-right text-xs font-mono text-[#ffd166] tabular-nums">
@@ -34,8 +34,9 @@ export function VsDraftOverlay({ snap, onPickLevel, onPickWeapon }: VsDraftOverl
       <div className={`grid ${gridCols} gap-3 flex-1 min-h-0 overflow-hidden`}>
         {snap.players.map((p) => {
           const def = CHARACTER_MAP[p.characterId];
-          const teamColor = snap.vsFormat === '2v2' ? (p.vsTeam === 0 ? '#fb7185' : '#38bdf8') : p.color;
-          const teamLabel = snap.vsFormat === '2v2' ? (p.vsTeam === 0 ? 'Team Coral' : 'Team Cobalt') : `P${p.slot + 1}`;
+          const isTeamVs = snap.vsFormat !== 'brawl';
+          const teamColor = isTeamVs ? (p.vsTeam === 0 ? '#fb7185' : '#38bdf8') : p.color;
+          const teamLabel = isTeamVs ? (p.vsTeam === 0 ? 'Team Coral' : 'Team Cobalt') : `P${p.slot + 1}`;
           const done = isLevels ? p.vsDraftLevelsRemaining === 0 : p.vsPickedWeapon;
 
           return (
@@ -61,7 +62,9 @@ export function VsDraftOverlay({ snap, onPickLevel, onPickWeapon }: VsDraftOverl
                           : `${p.vsDraftLevelsRemaining} picks left`
                         : done
                           ? 'Weapon locked in'
-                          : 'Pick 1 of 8 Tier IV weapons'}
+                          : def.isBrewster
+                            ? 'Pick 1 of 4 Exclusive Potions'
+                            : 'Pick 1 of 8 Tier IV weapons'}
                     </div>
                   </div>
                 </div>

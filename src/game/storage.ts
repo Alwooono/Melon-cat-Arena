@@ -7,7 +7,38 @@ import {
   SaveSlotSummary,
   UnlockEvent,
   WeaponId,
+  WinBadgeId,
 } from './types';
+
+export const WIN_BADGE_META: Record<
+  WinBadgeId,
+  { priority: number; label: string; bg: string; border: string; text: string }
+> = {
+  d0: { priority: 1, label: 'D0', bg: 'linear-gradient(145deg, #d7f5bc 0%, #8ed168 100%)', border: '#549334', text: '#1d4010' },
+  d1: { priority: 2, label: 'D1', bg: 'linear-gradient(145deg, #fce2a6 0%, #e09a43 100%)', border: '#9c5f18', text: '#4a2906' },
+  d2: { priority: 3, label: 'D2', bg: 'linear-gradient(145deg, #e5c6b3 0%, #b56546 100%)', border: '#74361f', text: '#3d190c' },
+  d3: { priority: 4, label: 'D3', bg: 'linear-gradient(145deg, #fef0a8 0%, #f0b429 100%)', border: '#a36f06', text: '#4a3002' },
+  d4: { priority: 5, label: 'D4', bg: 'linear-gradient(145deg, #c2f0fc 0%, #38a8d8 100%)', border: '#146287', text: '#093449' },
+  d5: { priority: 6, label: 'D5', bg: 'linear-gradient(145deg, #d9bbfa 0%, #6b38b5 100%)', border: '#3e1a73', text: '#ffffff' },
+  blob_madness: { priority: 7, label: 'BLOB', bg: 'linear-gradient(145deg, #ffd1ea 0%, #f059a1 100%)', border: '#a62666', text: '#ffffff' },
+  mirror_arena: { priority: 8, label: 'MIRR', bg: 'linear-gradient(145deg, #d7e3ff 0%, #5a7de8 100%)', border: '#2e499e', text: '#ffffff' },
+  junkyard: { priority: 9, label: 'JUNK', bg: 'linear-gradient(145deg, #f7d9b5 0%, #c77b36 100%)', border: '#7a4515', text: '#ffffff' },
+  gym: { priority: 10, label: 'GYM', bg: 'linear-gradient(145deg, #ffd6c9 0%, #d94336 100%)', border: '#8c1e15', text: '#ffffff' },
+  boss_rush: { priority: 11, label: 'RUSH', bg: 'linear-gradient(145deg, #ffe98a 0%, #d9264a 100%)', border: '#8c0d29', text: '#ffffff' },
+};
+
+const VALID_WIN_BADGES = new Set<string>(Object.keys(WIN_BADGE_META));
+
+export function recordWinBadgeForPlayers(save: SaveData, charIds: CharacterId[], badge: WinBadgeId) {
+  const newPrio = WIN_BADGE_META[badge].priority;
+  const unique = Array.from(new Set(charIds));
+  for (const cid of unique) {
+    const prev = save.bestWinBadgeByChar[cid];
+    if (!prev || WIN_BADGE_META[prev].priority <= newPrio) {
+      save.bestWinBadgeByChar[cid] = badge;
+    }
+  }
+}
 
 // Fresh v4 multi-slot container — all 3 save slots start completely fresh with the 6 starter cats.
 const STORAGE_KEY = 'melon_cat_arena_saves_v4';
@@ -23,6 +54,7 @@ export function createFreshSave(): SaveData {
     maxDangerUnlocked: 0,
     bestWaves: {},
     bestDangerByChar: {},
+    bestWinBadgeByChar: {},
     totalKills: 0,
     totalSeeds: 0,
     totalWins: 0,
@@ -51,6 +83,9 @@ export function createFreshSave(): SaveData {
     bossRushCleared: false,
     maxSpeedPctReached: 0,
     vsCompletions: 0,
+    totalBurnTicks: 0,
+    totalBurnsApplied: 0,
+    burningKills: 0,
     savedRun: null,
     musicMuted: false,
     sfxMuted: false,
@@ -122,6 +157,17 @@ function sanitizeSaveData(raw: unknown): SaveData {
       parsed.bestDangerByChar && typeof parsed.bestDangerByChar === 'object'
         ? { ...parsed.bestDangerByChar }
         : {},
+    bestWinBadgeByChar: (() => {
+      const out: Partial<Record<CharacterId, WinBadgeId>> = {};
+      if (parsed.bestWinBadgeByChar && typeof parsed.bestWinBadgeByChar === 'object') {
+        for (const [k, v] of Object.entries(parsed.bestWinBadgeByChar)) {
+          if (k in CHARACTER_MAP && typeof v === 'string' && VALID_WIN_BADGES.has(v)) {
+            out[k as CharacterId] = v as WinBadgeId;
+          }
+        }
+      }
+      return out;
+    })(),
     totalKills: Number(parsed.totalKills) || 0,
     totalSeeds: Number(parsed.totalSeeds) || 0,
     totalWins: Number(parsed.totalWins) || 0,
@@ -150,6 +196,9 @@ function sanitizeSaveData(raw: unknown): SaveData {
     bossRushCleared: Boolean(parsed.bossRushCleared),
     maxSpeedPctReached: Number(parsed.maxSpeedPctReached) || 0,
     vsCompletions: Math.max(0, Number(parsed.vsCompletions) || 0),
+    totalBurnTicks: Math.max(0, Number(parsed.totalBurnTicks) || 0),
+    totalBurnsApplied: Math.max(0, Number(parsed.totalBurnsApplied) || 0),
+    burningKills: Math.max(0, Number(parsed.burningKills) || 0),
     savedRun:
       parsed.savedRun && typeof parsed.savedRun === 'object' && Array.isArray((parsed.savedRun as { players?: unknown }).players)
         ? (parsed.savedRun as SaveData['savedRun'])
@@ -346,6 +395,18 @@ export function evaluateNewUnlocks(
   if (save.gymCleared) unlockChar('gym_bro_cat', 'Cleared The Gym (W10)');
   if (save.bossRushCleared) unlockChar('final_melon', 'Cleared Boss Rush (W11)');
   if (save.vsCompletions >= 5) unlockChar('trickster', 'Completed 5 VS Mode matches');
+  if (save.totalBurnTicks >= 300 || save.totalBurnsApplied >= 100) unlockChar('fuel_technician', 'Applied 100 burns or 300 burn ticks');
+  if (save.burningKills >= 40) unlockChar('forest_burner', 'Defeated 40 burning enemies');
+  if (save.totalHealed >= 2000 && save.totalBossesDefeated >= 3) unlockChar('brewster', 'Healed 2,000 HP & beat 3 bosses');
+  // 8 Brand-new signature character challenges
+  if (save.totalDashes >= 60 && save.totalHealed >= 1500) unlockChar('conductor_vex', 'Dashed 60 times & healed 1,500 HP');
+  if (save.totalSeeds >= 1200 && save.engineeringKills >= 120) unlockChar('magneto_pup', '1,200 Seeds & 120 Engineering kills');
+  if (save.meleeOnlyBestWave >= 8 || save.dodgesTriggered >= 60) unlockChar('origami_ronin', 'Wave 8 melee-only or 60 dodges');
+  if (save.tierFourMerges >= 2 || save.totalHealed >= 3500) unlockChar('chrono_chef', '2 Tier IV merges or 3,500 HP healed');
+  if (save.totalBossesDefeated >= 5) unlockChar('captain_barnacle', 'Defeated 5 bosses');
+  if (save.maxDangerUnlocked >= 1 || save.frostKills >= 80) unlockChar('solaris_prism', 'Unlocked Danger 1 or 80 Frost kills');
+  if (save.totalKills >= 800 || save.vsCompletions >= 2) unlockChar('bone_dj', '800 kills or 2 VS matches');
+  if (save.totalDamageTaken >= 3000 || save.thornsDamageDealt >= 500) unlockChar('tecton', '3,000 damage taken or 500 Thorns dmg');
 
   return events;
 }
@@ -417,5 +478,16 @@ export function getUnlockProgressText(id: CharacterId, save: SaveData): string {
     case 'gym_bro_cat': return save.gymCleared ? 'Unlocked!' : 'Beat Wave 10 of The Gym';
     case 'trickster': return save.vsCompletions >= 5 ? 'Unlocked!' : `VS Matches: ${Math.min(save.vsCompletions, 5)}/5`;
     case 'final_melon': return save.bossRushCleared ? 'Unlocked!' : 'Beat Boss Rush (W11)';
+    case 'fuel_technician': return `Burns ${Math.min(save.totalBurnsApplied, 100)}/100 or Ticks ${Math.min(save.totalBurnTicks, 300)}/300`;
+    case 'forest_burner': return `Burning Kills ${Math.min(save.burningKills, 40)}/40`;
+    case 'brewster': return `Heal ${Math.min(save.totalHealed, 2000)}/2,000 · Bosses ${Math.min(save.totalBossesDefeated, 3)}/3`;
+    case 'conductor_vex': return `Dash ${Math.min(save.totalDashes, 60)}/60 · Heal ${Math.min(save.totalHealed, 1500)}/1,500`;
+    case 'magneto_pup': return `Seeds ${Math.min(save.totalSeeds, 1200)}/1,200 · Eng ${Math.min(save.engineeringKills, 120)}/120`;
+    case 'origami_ronin': return `Melee W${Math.min(save.meleeOnlyBestWave, 8)}/8 or Dodge ${Math.min(save.dodgesTriggered, 60)}/60`;
+    case 'chrono_chef': return `T4 ${Math.min(save.tierFourMerges, 2)}/2 or Heal ${Math.min(save.totalHealed, 3500)}/3,500`;
+    case 'captain_barnacle': return `Bosses ${Math.min(save.totalBossesDefeated, 5)}/5`;
+    case 'solaris_prism': return `D1 (${save.maxDangerUnlocked >= 1 ? 'Done' : 'No'}) or Frost ${Math.min(save.frostKills, 80)}/80`;
+    case 'bone_dj': return `Kills ${Math.min(save.totalKills, 800)}/800 or VS ${Math.min(save.vsCompletions, 2)}/2`;
+    case 'tecton': return `Dmg ${Math.min(save.totalDamageTaken, 3000)}/3,000 or Thorns ${Math.min(save.thornsDamageDealt, 500)}/500`;
   }
 }

@@ -20,7 +20,7 @@ import {
   computePlayerStats,
   getPlayerBinding,
 } from '../game/data';
-import { getUnlockProgressText, isBossRushUnlocked } from '../game/storage';
+import { WIN_BADGE_META, getUnlockProgressText, isBossRushUnlocked } from '../game/storage';
 import {
   CharacterId,
   DangerLevel,
@@ -30,6 +30,7 @@ import {
   SaveData,
   SaveSlotIndex,
   SaveSlotSummary,
+  VsMatchFormat,
   WeaponId,
 } from '../game/types';
 import { MelonPortrait } from './MelonPortrait';
@@ -44,7 +45,8 @@ interface TitleScreenProps {
   onSetPlayerCount: (count: 1 | 2 | 3 | 4) => void;
   onSetDanger: (danger: DangerLevel) => void;
   onSetMode: (mode: GameMode) => void;
-  onSetVsFormat: (format: 'brawl' | '2v2') => void;
+  onSetVsFormat: (format: VsMatchFormat) => void;
+  onSetVsCustomTeam: (slot: PlayerSlotIndex, team: 0 | 1) => void;
   onResumeRun: () => void;
   onSetSlotCharacter: (slot: PlayerSlotIndex, charId: CharacterId) => void;
   onSetSlotWeapon: (slot: PlayerSlotIndex, weaponId: WeaponId) => void;
@@ -64,6 +66,7 @@ export function TitleScreen({
   onSetDanger,
   onSetMode,
   onSetVsFormat,
+  onSetVsCustomTeam,
   onResumeRun,
   onSetSlotCharacter,
   onSetSlotWeapon,
@@ -86,12 +89,30 @@ export function TitleScreen({
   ]);
   const slotCursorsRef = useRef<[number, number, number, number]>(slotCursors);
   slotCursorsRef.current = slotCursors;
+  const charGridRef = useRef<HTMLDivElement | null>(null);
 
   const bossRushUnlocked = isBossRushUnlocked(save);
 
   useEffect(() => {
     setSlotLocked([false, false, false, false]);
   }, [lobby.playerCount, lobby.mode]);
+
+  // Keep cursor index synced whenever a player's character changes via click/lobby reset
+  useEffect(() => {
+    const synced: [number, number, number, number] = [
+      Math.max(0, CHARACTERS.findIndex((c) => c.id === lobby.slots[0].characterId)),
+      Math.max(0, CHARACTERS.findIndex((c) => c.id === lobby.slots[1].characterId)),
+      Math.max(0, CHARACTERS.findIndex((c) => c.id === lobby.slots[2].characterId)),
+      Math.max(0, CHARACTERS.findIndex((c) => c.id === lobby.slots[3].characterId)),
+    ];
+    slotCursorsRef.current = synced;
+    setSlotCursors(synced);
+  }, [
+    lobby.slots[0].characterId,
+    lobby.slots[1].characterId,
+    lobby.slots[2].characterId,
+    lobby.slots[3].characterId,
+  ]);
 
   // Auto-start as soon as ALL players lock in during multiplayer (2-4P)!
   useEffect(() => {
@@ -104,11 +125,17 @@ export function TitleScreen({
     return () => window.clearTimeout(t);
   }, [slotLocked, lobby.playerCount, onStart]);
 
-  // Simultaneous per-player keyboard navigation + Dash-key lock-in!
+  // Simultaneous per-player keyboard navigation + Dash-key lock-in (works reliably in 1P–4P!)
   useEffect(() => {
     if (showCredits || confirmReset) return;
-    const cols = 12;
     const total = CHARACTERS.length;
+    const getCols = () => {
+      const el = charGridRef.current;
+      if (!el) return 12;
+      const gtc = window.getComputedStyle(el).gridTemplateColumns;
+      const n = gtc && gtc !== 'none' ? gtc.split(' ').filter(Boolean).length : 12;
+      return Math.max(1, n);
+    };
     const moveSlot = (slot: PlayerSlotIndex, delta: number) => {
       if (slotLocked[slot]) return;
       const nextIdx = (slotCursorsRef.current[slot] + delta + total) % total;
@@ -116,13 +143,15 @@ export function TitleScreen({
       updated[slot] = nextIdx;
       slotCursorsRef.current = updated;
       setSlotCursors(updated);
+      setActiveSlot(slot);
       const targetChar = CHARACTERS[nextIdx];
       if (targetChar && save.unlockedCharacters.includes(targetChar.id)) {
         onSetSlotCharacter(slot, targetChar.id);
       }
     };
     const toggleLock = (slot: PlayerSlotIndex) => {
-      const charId = CHARACTERS[slotCursors[slot]]?.id ?? lobby.slots[slot].characterId;
+      const idx = slotCursorsRef.current[slot];
+      const charId = CHARACTERS[idx]?.id ?? lobby.slots[slot].characterId;
       if (!save.unlockedCharacters.includes(charId)) return;
       onSetSlotCharacter(slot, charId);
       setSlotLocked((prev) => {
@@ -133,36 +162,54 @@ export function TitleScreen({
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
       const code = e.code;
       if (code.startsWith('Arrow')) e.preventDefault();
+      const cols = getCols();
       // P1: WASD + L-Shift
       if (code === 'KeyA') moveSlot(0, -1);
       else if (code === 'KeyD') moveSlot(0, 1);
       else if (code === 'KeyW') moveSlot(0, -cols);
       else if (code === 'KeyS') moveSlot(0, cols);
       else if (code === 'ShiftLeft') toggleLock(0);
-      // P2: Arrows + R-Shift (2P) OR TFGH + R (3-4P)
-      if (lobby.playerCount === 2) {
+      // 1P convenience: arrows also move P1!
+      if (lobby.playerCount === 1) {
+        if (code === 'ArrowLeft') moveSlot(0, -1);
+        else if (code === 'ArrowRight') moveSlot(0, 1);
+        else if (code === 'ArrowUp') moveSlot(0, -cols);
+        else if (code === 'ArrowDown') moveSlot(0, cols);
+      } else if (lobby.playerCount === 2) {
+        // P2: Arrows + R-Shift
         if (code === 'ArrowLeft') moveSlot(1, -1);
         else if (code === 'ArrowRight') moveSlot(1, 1);
         else if (code === 'ArrowUp') moveSlot(1, -cols);
         else if (code === 'ArrowDown') moveSlot(1, cols);
         else if (code === 'ShiftRight') toggleLock(1);
-      } else if (lobby.playerCount >= 3) {
+      } else if (lobby.playerCount === 3) {
+        // P2: TFGH + R | P3: Arrows + R-Shift
         if (code === 'KeyF') moveSlot(1, -1);
         else if (code === 'KeyH') moveSlot(1, 1);
         else if (code === 'KeyT') moveSlot(1, -cols);
         else if (code === 'KeyG') moveSlot(1, cols);
         else if (code === 'KeyR') toggleLock(1);
-        // P3: IJKL + U
+        if (code === 'ArrowLeft') moveSlot(2, -1);
+        else if (code === 'ArrowRight') moveSlot(2, 1);
+        else if (code === 'ArrowUp') moveSlot(2, -cols);
+        else if (code === 'ArrowDown') moveSlot(2, cols);
+        else if (code === 'ShiftRight') toggleLock(2);
+      } else if (lobby.playerCount === 4) {
+        // P2: TFGH + R | P3: IJKL + U | P4: Arrows + R-Shift
+        if (code === 'KeyF') moveSlot(1, -1);
+        else if (code === 'KeyH') moveSlot(1, 1);
+        else if (code === 'KeyT') moveSlot(1, -cols);
+        else if (code === 'KeyG') moveSlot(1, cols);
+        else if (code === 'KeyR') toggleLock(1);
         if (code === 'KeyJ') moveSlot(2, -1);
         else if (code === 'KeyL') moveSlot(2, 1);
         else if (code === 'KeyI') moveSlot(2, -cols);
         else if (code === 'KeyK') moveSlot(2, cols);
         else if (code === 'KeyU') toggleLock(2);
-      }
-      // P4: Arrows + R-Shift (4P)
-      if (lobby.playerCount === 4) {
         if (code === 'ArrowLeft') moveSlot(3, -1);
         else if (code === 'ArrowRight') moveSlot(3, 1);
         else if (code === 'ArrowUp') moveSlot(3, -cols);
@@ -172,7 +219,7 @@ export function TitleScreen({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [showCredits, confirmReset, lobby.playerCount, lobby.slots, slotLocked, slotCursors, save.unlockedCharacters, onSetSlotCharacter]);
+  }, [showCredits, confirmReset, lobby.playerCount, lobby.slots, slotLocked, save.unlockedCharacters, onSetSlotCharacter]);
 
   useEffect(() => {
     if (!showCredits) return;
@@ -611,7 +658,7 @@ export function TitleScreen({
                 10 Tier III–IV Level-Ups · Pick 1 of 8 Tier IV Weapons · +2000% HP (21×) · Carnival Fun Shop for winners
               </span>
             </div>
-            {lobby.playerCount === 4 && (
+            {lobby.playerCount >= 3 && (
               <div className="flex items-center gap-1 bg-[#140c1f] border border-[#a855f7]/45 rounded-lg p-0.5 shrink-0">
                 <button
                   onClick={() => onSetVsFormat('brawl')}
@@ -621,14 +668,36 @@ export function TitleScreen({
                 >
                   Brawl (FFA)
                 </button>
-                <button
-                  onClick={() => onSetVsFormat('2v2')}
-                  className={`px-2.5 py-1 rounded text-[11px] font-bold cursor-pointer ${
-                    lobby.vsFormat === '2v2' ? 'bg-[#a855f7] text-white' : 'text-[#d8b4fe] hover:text-white'
-                  }`}
-                >
-                  2v2 Teams
-                </button>
+                {lobby.playerCount === 3 && (
+                  <button
+                    onClick={() => onSetVsFormat('2v1')}
+                    className={`px-2.5 py-1 rounded text-[11px] font-bold cursor-pointer ${
+                      lobby.vsFormat === '2v1' ? 'bg-[#a855f7] text-white' : 'text-[#d8b4fe] hover:text-white'
+                    }`}
+                  >
+                    2v1 Teams
+                  </button>
+                )}
+                {lobby.playerCount === 4 && (
+                  <>
+                    <button
+                      onClick={() => onSetVsFormat('2v2')}
+                      className={`px-2.5 py-1 rounded text-[11px] font-bold cursor-pointer ${
+                        lobby.vsFormat === '2v2' ? 'bg-[#a855f7] text-white' : 'text-[#d8b4fe] hover:text-white'
+                      }`}
+                    >
+                      2v2 Teams
+                    </button>
+                    <button
+                      onClick={() => onSetVsFormat('3v1')}
+                      className={`px-2.5 py-1 rounded text-[11px] font-bold cursor-pointer ${
+                        lobby.vsFormat === '3v1' ? 'bg-[#a855f7] text-white' : 'text-[#d8b4fe] hover:text-white'
+                      }`}
+                    >
+                      3v1 Teams
+                    </button>
+                  </>
+                )}
               </div>
             )}
           </div>
@@ -745,7 +814,7 @@ export function TitleScreen({
                         ? previewChar.isArchitect
                           ? 'Mega-Turret · Custom Shop'
                           : previewChar.isFinalMelon
-                            ? 'Boss Morph (17.5s, 1×/wave) · No Dash'
+                            ? 'Boss Morph (10s, 1×/wave) · No Dash'
                             : previewChar.isNewMech
                               ? 'No Weapons · Mech Evolution'
                               : previewChar.burningTrail
@@ -760,8 +829,42 @@ export function TitleScreen({
                     </div>
                   </div>
                 </div>
+                {lobby.mode === 'vs' && lobby.vsFormat !== 'brawl' && (
+                  <div className="flex items-center gap-1.5 mt-2">
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSetVsCustomTeam(slotIdx, 0);
+                      }}
+                      className={`flex-1 py-1 rounded text-[10px] font-bold border transition-colors cursor-pointer ${
+                        (lobby.customTeams?.[slotIdx] ?? 0) === 0
+                          ? 'bg-[#fb7185]/28 border-[#fb7185] text-[#ffe4e6]'
+                          : 'bg-[#13161a] border-[#2e333a] text-[#8f96a0] hover:text-white'
+                      }`}
+                    >
+                      Team Coral
+                    </button>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSetVsCustomTeam(slotIdx, 1);
+                      }}
+                      className={`flex-1 py-1 rounded text-[10px] font-bold border transition-colors cursor-pointer ${
+                        (lobby.customTeams?.[slotIdx] ?? 0) === 1
+                          ? 'bg-[#38bdf8]/28 border-[#38bdf8] text-[#e0f2fe]'
+                          : 'bg-[#13161a] border-[#2e333a] text-[#8f96a0] hover:text-white'
+                      }`}
+                    >
+                      Team Cobalt
+                    </button>
+                  </div>
+                )}
                 {lobby.playerCount >= 2 && previewStats && (
                   <div className="mt-2 pt-1.5 border-t border-white/8">
+                    <div className="text-[10px] text-[#d5dce6] leading-snug mb-1.5 line-clamp-2">
+                      <span className="font-bold text-[#ffd166]">{previewChar.specialTitle}:</span>{' '}
+                      {previewChar.specialDescription}
+                    </div>
                     <div className="grid grid-cols-4 gap-x-2 gap-y-0.5 text-[10px] font-mono-num tabular-nums">
                       <div className="flex justify-between gap-1">
                         <span className="text-[#8f96a0]">HP</span>
@@ -861,8 +964,8 @@ export function TitleScreen({
               </span>
             </div>
 
-            <div className="grid grid-cols-6 sm:grid-cols-8 md:grid-cols-10 xl:grid-cols-12 gap-1.5">
-              {CHARACTERS.map((c) => {
+            <div ref={charGridRef} className="grid grid-cols-6 sm:grid-cols-8 md:grid-cols-10 xl:grid-cols-12 gap-1.5">
+              {CHARACTERS.map((c, charIdx) => {
                 const unlocked = save.unlockedCharacters.includes(c.id);
                 const selectedBySlots = Array.from({ length: lobby.playerCount })
                   .map((_, i) => (lobby.slots[i].characterId === c.id ? i : -1))
@@ -905,18 +1008,11 @@ export function TitleScreen({
                                   : isStarter
                                     ? 'BASIC'
                                     : null;
-                const bestD = unlocked ? save.bestDangerByChar?.[c.id] : undefined;
-                const winBgMap: Record<number, string> = {
-                  0: 'rgba(54, 77, 43, 0.72)',
-                  1: 'rgba(92, 68, 30, 0.78)',
-                  2: 'rgba(78, 38, 66, 0.8)',
-                  3: 'rgba(110, 42, 28, 0.82)',
-                  4: 'rgba(38, 64, 98, 0.84)',
-                  5: 'rgba(118, 86, 22, 0.9)',
-                };
+                const bestBadge = unlocked ? save.bestWinBadgeByChar?.[c.id] : undefined;
+                const badgeMeta = bestBadge ? WIN_BADGE_META[bestBadge] : null;
                 const cardStyle =
-                  bestD !== undefined && !isInspected
-                    ? { backgroundColor: winBgMap[bestD] ?? '#21252b', borderColor: DANGER_MAP[Math.min(5, bestD) as DangerLevel].accentColor }
+                  badgeMeta && !isInspected
+                    ? { background: badgeMeta.bg, borderColor: badgeMeta.border }
                     : undefined;
 
                 return (
@@ -926,6 +1022,10 @@ export function TitleScreen({
                     onMouseLeave={() => setHoveredCharId(null)}
                     onFocus={() => setHoveredCharId(c.id)}
                     onClick={() => {
+                      const nextCursors: [number, number, number, number] = [...slotCursorsRef.current];
+                      nextCursors[safeActiveSlot] = charIdx;
+                      slotCursorsRef.current = nextCursors;
+                      setSlotCursors(nextCursors);
                       if (unlocked) onSetSlotCharacter(safeActiveSlot, c.id);
                     }}
                     style={cardStyle}
@@ -940,8 +1040,8 @@ export function TitleScreen({
                     } ${unlocked ? 'cursor-pointer' : 'cursor-help'}`}
                     title={
                       unlocked
-                        ? bestD !== undefined
-                          ? `${c.name} — Cleared Danger ${bestD}`
+                        ? badgeMeta
+                          ? `${c.name} — Best Clear: ${badgeMeta.label}`
                           : c.name
                         : `${c.name} — ${c.unlockShort}`
                     }
@@ -1140,7 +1240,7 @@ export function TitleScreen({
                   Special thanks to
                 </div>
                 <div className="font-display text-2xl font-bold text-[#f5be41] mt-0.5">
-                  Blobit
+                  Blobit, Blobci &amp; Blober
                 </div>
               </div>
             </div>

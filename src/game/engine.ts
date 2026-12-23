@@ -1,5 +1,6 @@
 import { soundEngine } from './audio';
 import {
+  ALL_BOSS_IDS,
   ARCHITECT_ITEM_MAP,
   ARCHITECT_ITEMS,
   ARCHITECT_UPGRADE_POOL,
@@ -9,8 +10,8 @@ import {
   BOSS_ARCHETYPE_MAP,
   BOSS_RUSH_ORDER,
   BOSS_RUSH_WAVES,
+  BREWSTER_POTION_IDS,
   CHARACTER_MAP,
-  CLASSIC_BOSS_IDS,
   DANGER_MAP,
   FUN_ABILITIES,
   FUN_ABILITY_MAP,
@@ -23,6 +24,7 @@ import {
   PLAYER_BINDINGS,
   PLAYER_IMAGE_SRC,
   SHOP_BAN_LIMIT,
+  VS_BANNED_LEVEL_STATS,
   VS_MAX_ROUNDS,
   getBossRushReward,
   getGymMuscleBonuses,
@@ -52,6 +54,7 @@ import {
   getSaveSlotSummaries,
   loadSaveData,
   persistSaveData,
+  recordWinBadgeForPlayers,
   resetSaveData,
   switchActiveSaveSlot,
 } from './storage';
@@ -62,6 +65,7 @@ import {
   ArenaObstacle,
   ArenaShape,
   BossArchetypeId,
+  CharacterDef,
   CharacterId,
   DangerLevel,
   FunAbilityId,
@@ -145,6 +149,7 @@ interface PhantasmIllusion {
   maxLife: number;
   walkAnim: number;
   facing: number;
+  vsTeam?: number;
 }
 
 interface Enemy {
@@ -206,6 +211,14 @@ interface Enemy {
   bossPhaseFlash?: number;
   bossAfterimages?: Array<{ x: number; y: number; alpha: number }>;
   bossBaseSpeed?: number;
+  // Fuel & enhanced burning state
+  fueledTimer?: number;
+  fueledOwnerSlot?: PlayerSlotIndex | -1;
+  burnTickAccum?: number;
+  burnIsDouble?: boolean;
+  burnSpreadGen?: 0 | 1;
+  armorShred?: number;
+  origamiMarks?: number;
 }
 
 interface SummonEntity {
@@ -261,6 +274,8 @@ interface GroundPool {
   isSlimeTrail?: boolean;
   isFireTrail?: boolean;
   isBlueFire?: boolean;
+  isAcidPool?: boolean;
+  isFuelPool?: boolean;
 }
 
 interface BeamEffect {
@@ -286,6 +301,8 @@ interface DelayedSlash {
   knockback: number;
   critMult: number;
   timer: number;
+  swingDir?: number;
+  tier?: WeaponTier;
 }
 
 interface DelayedMortar {
@@ -346,6 +363,13 @@ interface Projectile {
   cardSuit?: number;
   hitPlayerSlots?: Set<number>;
   fromFunAbility?: boolean;
+  isFireFlame?: boolean;
+  isFuelPour?: boolean;
+  isPotion?: boolean;
+  brewMode?: number;
+  hitIllusionIndices?: Set<number>;
+  weaponTier?: WeaponTier;
+  refracted?: boolean;
 }
 
 interface SlashArc {
@@ -358,6 +382,11 @@ interface SlashArc {
   accent: string;
   life: number;
   maxLife: number;
+  weaponId?: WeaponId;
+  tier?: WeaponTier;
+  swingDir?: number;
+  isEcho?: boolean;
+  isMechPunch?: boolean;
 }
 
 interface Pickup {
@@ -505,6 +534,31 @@ interface PlayerState {
   morphMoveIdx?: number;
   morphLaserTimer?: number;
   morphLaserAngle?: number;
+  // Fuel Technician / Forest Burner / Brewster / New Mech extras
+  fueledTimer?: number;
+  fueledOwnerSlot?: PlayerSlotIndex | -1;
+  burnTimer?: number;
+  burnDps?: number;
+  burnTickAccum?: number;
+  burnIsDouble?: boolean;
+  burnOwnerSlot?: PlayerSlotIndex | -1;
+  gasPourCycle?: Record<string, boolean>;
+  mechShoulderTimer?: number;
+  mechEmpTimer?: number;
+  mechRocketTimer?: number;
+  // 8 Signature Expansion runtime fields
+  magnetPolarity?: 'north' | 'south';
+  burrowTimer?: number;
+  tidalSurgeTimer?: number;
+  craneDashTimer?: number;
+  eclipseTimer?: number;
+  eclipseAngle?: number;
+  prismNodes?: Array<{ x: number; y: number; ang: number }>;
+  hypeCharge?: number;
+  dancerCount?: number;
+  dancerOverdriveTimer?: number;
+  dancerFireTimer?: number;
+  origamiMarks?: number;
 }
 
 const uid = (() => {
@@ -615,6 +669,11 @@ export class MelonCatEngine {
   private landmines: Landmine[] = [];
   private pools: GroundPool[] = [];
   private beams: BeamEffect[] = [];
+  // 8 Signature Expansion transient arena effects
+  private ovenDomes: Array<{ ownerSlot: PlayerSlotIndex; x: number; y: number; radius: number; timer: number; maxTimer: number; tickTimer: number; dps: number }> = [];
+  private fissures: Array<{ ownerSlot: PlayerSlotIndex; x: number; y: number; vx: number; vy: number; life: number; maxLife: number; radius: number; damage: number; trail: Array<{ x: number; y: number }>; tickTimer: number }> = [];
+  private beatPulses: Array<{ ownerSlot: PlayerSlotIndex; x: number; y: number; pulsesLeft: number; timer: number; radius: number; damage: number }> = [];
+  private tentacleBursts: Array<{ ownerSlot: PlayerSlotIndex; x: number; y: number; radius: number; life: number; maxLife: number; seed: number }> = [];
   private delayedSlashes: DelayedSlash[] = [];
   private delayedMortars: DelayedMortar[] = [];
   private telegraphs: SpawnTelegraph[] = [];
@@ -671,6 +730,7 @@ export class MelonCatEngine {
     this.lobby = {
       mode: 'standard',
       vsFormat: 'brawl',
+      customTeams: [0, 0, 1, 1],
       playerCount: this.save.lastPlayerCount,
       danger: this.save.lastDanger,
       slots: [0, 1, 2, 3].map((i) => ({
@@ -880,8 +940,12 @@ export class MelonCatEngine {
       if (this.lobby.playerCount === 2) {
         // 2-player mode: P2 uses Arrow Keys + R-Shift
         if (code === 'ShiftRight') this.triggerDashSlot(1);
+      } else if (this.lobby.playerCount === 3) {
+        // 3-player mode: P2 uses TFGH + R, P3 uses Arrows + R-Shift
+        if (code === 'KeyR') this.triggerDashSlot(1);
+        if (code === 'ShiftRight') this.triggerDashSlot(2);
       } else {
-        // 3–4 player mode: P2 uses TFGH + R, P3 uses IJKL + U, P4 uses Arrows + R-Shift
+        // 4-player mode: P2 uses TFGH + R, P3 uses IJKL + U, P4 uses Arrows + R-Shift
         if (code === 'KeyR') this.triggerDashSlot(1);
         if (code === 'KeyU') this.triggerDashSlot(2);
         if (code === 'ShiftRight') this.triggerDashSlot(3);
@@ -957,10 +1021,17 @@ export class MelonCatEngine {
         if (this.keys.has('KeyG')) y += 1;
       }
     } else if (slot === 2) {
-      if (this.keys.has('KeyJ')) x -= 1;
-      if (this.keys.has('KeyL')) x += 1;
-      if (this.keys.has('KeyI')) y -= 1;
-      if (this.keys.has('KeyK')) y += 1;
+      if (this.players.length === 3) {
+        if (this.keys.has('ArrowLeft')) x -= 1;
+        if (this.keys.has('ArrowRight')) x += 1;
+        if (this.keys.has('ArrowUp')) y -= 1;
+        if (this.keys.has('ArrowDown')) y += 1;
+      } else {
+        if (this.keys.has('KeyJ')) x -= 1;
+        if (this.keys.has('KeyL')) x += 1;
+        if (this.keys.has('KeyI')) y -= 1;
+        if (this.keys.has('KeyK')) y += 1;
+      }
     } else if (slot === 3) {
       if (this.keys.has('ArrowLeft')) x -= 1;
       if (this.keys.has('ArrowRight')) x += 1;
@@ -983,7 +1054,7 @@ export class MelonCatEngine {
       this.triggerFunAbility(p, p.funAbilityId);
       return;
     }
-    // THE FINAL MELON: No dash! Once per wave transforms into a random classic boss for 17.5s!
+    // THE FINAL MELON: No dash! Once per wave transforms into any of the 11 bosses (incl. Chrono-Rind) for 10s!
     if (def.isFinalMelon) {
       if (p.morphBossId) return;
       if (p.morphUsedThisWave) {
@@ -991,19 +1062,19 @@ export class MelonCatEngine {
         return;
       }
       soundEngine.unlock();
-      const pickId = CLASSIC_BOSS_IDS[Math.floor(Math.random() * CLASSIC_BOSS_IDS.length)];
+      const pickId = ALL_BOSS_IDS[Math.floor(Math.random() * ALL_BOSS_IDS.length)];
       const arch = BOSS_ARCHETYPE_MAP[pickId];
       const morphHp = Math.round(
-        this.getRegularEnemyBaseHp() * arch.hpMult * (1 + 0.25 * Math.max(1, this.players.length))
+        this.getRegularEnemyBaseHp() * arch.hpMult * 1.5 * (1 + 0.25 * Math.max(1, this.players.length))
       );
       p.morphUsedThisWave = true;
       p.morphBossId = pickId;
-      p.morphTimer = 17.5;
-      p.morphDuration = 17.5;
+      p.morphTimer = 10.0;
+      p.morphDuration = 10.0;
       p.morphPreMaxHp = p.stats.maxHp;
       p.morphPreRadius = p.radius;
       p.morphPreScale = p.bodyScale;
-      p.morphAttackTimer = 0.45;
+      p.morphAttackTimer = 0.4;
       p.morphMoveIdx = 0;
       p.morphLaserTimer = 0;
       p.stats.maxHp = morphHp;
@@ -1018,7 +1089,7 @@ export class MelonCatEngine {
       this.emitSnapshot();
       return;
     }
-    // THE NEW MECH (Wave 10+): Standard Dash is replaced by once-per-wave 10s Sky Flight!
+    // THE NEW MECH (Wave 10+ / Bonus W5+ / VS): Standard Dash is replaced by once-per-wave 10s Sky Flight!
     if (def.isNewMech && (p.mechStage ?? 1) >= 3) {
       if ((p.skyFlightTimer ?? 0) > 0) return;
       if (!p.skyFlightReady) {
@@ -1036,10 +1107,18 @@ export class MelonCatEngine {
       this.emitSnapshot();
       return;
     }
+    // 8 SIGNATURE EXPANSION: Dash-replacing Active Abilities!
+    if (def.dashAbility) {
+      if (p.dashCooldownTimer > 0) return;
+      soundEngine.unlock();
+      this.triggerSignatureDashAbility(p, def.dashAbility, slot);
+      return;
+    }
     if (p.dashCooldownTimer > 0) return;
     soundEngine.unlock();
     const cdScale = 1 + p.stats.dashCooldownPct / 100;
-    p.dashCooldown = clamp(1.75 / Math.max(0.4, cdScale), 0.45, 3.0);
+    // Dash cooldown lower cap removed (keep tiny 0.02s safety epsilon only)
+    p.dashCooldown = Math.max(0.02, 1.75 / Math.max(0.05, cdScale));
     p.dashCooldownTimer = p.dashCooldown;
     p.dashActiveTimer = 0.16;
     p.invulnTimer = Math.max(p.invulnTimer, 0.25);
@@ -1078,6 +1157,505 @@ export class MelonCatEngine {
     if (def.burningTrail) {
       this.spawnBlueFireBurst(p, p.x, p.y);
       this.spawnRing(p.x, p.y, 46, '#38bdf8');
+    }
+  }
+
+  private triggerSignatureDashAbility(p: PlayerState, ability: NonNullable<CharacterDef['dashAbility']>, slot: PlayerSlotIndex) {
+    const cdScale = Math.max(0.05, 1 + p.stats.dashCooldownPct / 100);
+    const mv = this.getSlotMoveVector(slot);
+    const moveLen = Math.hypot(mv.x, mv.y);
+    const dx = moveLen > 0.1 ? mv.x / moveLen : (p.facing >= 0 ? 1 : -1);
+    const dy = moveLen > 0.1 ? mv.y / moveLen : 0;
+    const baseDmg = Math.max(12, Math.round((28 + p.stats.elementalDmg * 2.2 + p.stats.meleeDmg * 1.4 + this.wave * 3) * (1 + p.stats.damagePct / 100) * GLOBAL_PLAYER_DMG_MULT));
+    this.save.totalDashes += 1;
+    soundEngine.playSignatureAbility(ability);
+
+    switch (ability) {
+      case 'drop_beat': {
+        p.dashCooldown = Math.max(0.25, 4.2 / cdScale);
+        p.dashCooldownTimer = p.dashCooldown;
+        this.beatPulses.push({ ownerSlot: p.slot, x: p.x, y: p.y, pulsesLeft: 3, timer: 0.02, radius: 180, damage: Math.round(baseDmg * 0.85) });
+        this.spawnText(p.x, p.y - 36, 'DROP THE BEAT!', '#fbbf24', 15);
+        break;
+      }
+      case 'polarity_flip': {
+        p.dashCooldown = Math.max(0.25, 2.6 / cdScale);
+        p.dashCooldownTimer = p.dashCooldown;
+        const nextPol: 'north' | 'south' = p.magnetPolarity === 'north' ? 'south' : 'north';
+        p.magnetPolarity = nextPol;
+        const ringColor = nextPol === 'north' ? '#38bdf8' : '#f43f5e';
+        this.spawnRing(p.x, p.y, 210, ringColor);
+        this.spawnText(p.x, p.y - 38, nextPol === 'north' ? 'NORTH: ATTRACT!' : 'SOUTH: REPEL!', ringColor, 15);
+        if (nextPol === 'north') {
+          // Pull pickups inward + grant shield!
+          for (const pk of this.pickups) { pk.magnetized = true; }
+          const shieldAmt = Math.max(12, Math.round(p.stats.maxHp * 0.08));
+          p.shieldHp = Math.min(Math.round(p.stats.maxHp * 0.4), p.shieldHp + shieldAmt);
+          for (const e of this.enemies) {
+            const d = Math.hypot(e.x - p.x, e.y - p.y);
+            if (d <= 220 && d > 10 && e.kind !== 'boss') {
+              e.vx += ((p.x - e.x) / d) * 320;
+              e.vy += ((p.y - e.y) / d) * 320;
+              this.damageEnemy(e, Math.round(baseDmg * 0.5), false, Math.atan2(p.y - e.y, p.x - e.x), 0, p.slot, 0, false);
+            }
+          }
+        } else {
+          // Repel enemies, rivals & deflect projectiles!
+          for (const pr of this.projectiles) {
+            if (!pr.fromPlayer && Math.hypot(pr.x - p.x, pr.y - p.y) <= 230) {
+              pr.fromPlayer = true;
+              pr.ownerSlot = p.slot;
+              const ang = Math.atan2(pr.y - p.y, pr.x - p.x);
+              const spd = Math.max(420, Math.hypot(pr.vx, pr.vy) * 1.3);
+              pr.vx = Math.cos(ang) * spd;
+              pr.vy = Math.sin(ang) * spd;
+              pr.color = '#38bdf8';
+              pr.damage = Math.max(14, baseDmg);
+            }
+          }
+          if (this.lobby.mode === 'vs') {
+            for (const opp of this.players) {
+              if (!opp.alive || opp.vsTeam === p.vsTeam) continue;
+              const d = Math.hypot(opp.x - p.x, opp.y - p.y);
+              if (d <= 220) {
+                const a = Math.atan2(opp.y - p.y, opp.x - p.x);
+                opp.vx += Math.cos(a) * 520; opp.vy += Math.sin(a) * 520;
+                this.damageOpponentPlayer(p, opp, Math.round(baseDmg * 0.9), p.x, p.y, 0);
+              }
+            }
+          } else {
+            for (const e of [...this.enemies]) {
+              const d = Math.hypot(e.x - p.x, e.y - p.y);
+              if (d <= 220) {
+                this.damageEnemy(e, Math.round(baseDmg * 0.9), false, Math.atan2(e.y - p.y, e.x - p.x), 420, p.slot, 0, false);
+              }
+            }
+          }
+        }
+        break;
+      }
+      case 'thousand_fold': {
+        p.dashCooldown = Math.max(0.2, 2.2 / cdScale);
+        p.dashCooldownTimer = p.dashCooldown;
+        p.dashActiveTimer = 0.24;
+        p.craneDashTimer = 0.34;
+        p.dashDirX = dx;
+        p.dashDirY = dy;
+        p.invulnTimer = Math.max(p.invulnTimer, 0.36);
+        this.spawnRing(p.x, p.y, 64, '#fb7185');
+        this.spawnText(p.x, p.y - 32, 'THOUSAND FOLD!', '#fda4af', 14);
+        // Slice enemies around departure & burst petals!
+        for (let k = 0; k < 6; k++) {
+          const a = (Math.PI * 2 * k) / 6;
+          this.particles.push({ x: p.x, y: p.y, vx: Math.cos(a) * 140, vy: Math.sin(a) * 140, size: 5, shape: 'circle', life: 0.45, maxLife: 0.45, color: k % 2 === 0 ? '#fff1f2' : '#fb7185' });
+        }
+        if (this.lobby.mode === 'vs') {
+          for (const opp of this.players) {
+            if (!opp.alive || opp.vsTeam === p.vsTeam) continue;
+            if (Math.hypot(opp.x - p.x, opp.y - p.y) <= 130) this.damageOpponentPlayer(p, opp, Math.round(baseDmg * 0.9), p.x, p.y, 0);
+          }
+        } else {
+          for (const e of [...this.enemies]) {
+            if (Math.hypot(e.x - p.x, e.y - p.y) <= 130 + e.radius) {
+              this.damageEnemy(e, Math.round(baseDmg * 0.95), true, Math.atan2(e.y - p.y, e.x - p.x), 120, p.slot, 0, false);
+            }
+          }
+        }
+        break;
+      }
+      case 'oven_dome': {
+        p.dashCooldown = Math.max(0.4, 5.2 / cdScale);
+        p.dashCooldownTimer = p.dashCooldown;
+        this.ovenDomes.push({
+          ownerSlot: p.slot, x: p.x, y: p.y, radius: 145,
+          timer: 2.6, maxTimer: 2.6, tickTimer: 0.25,
+          dps: Math.max(10, Math.round(baseDmg * 0.7)),
+        });
+        this.spawnText(p.x, p.y - 38, 'TIMER SET: 2.6s!', '#f97316', 14);
+        break;
+      }
+      case 'tidal_surge': {
+        p.dashCooldown = Math.max(0.25, 3.0 / cdScale);
+        p.dashCooldownTimer = p.dashCooldown;
+        p.dashActiveTimer = 0.28;
+        p.tidalSurgeTimer = 0.36;
+        p.dashDirX = dx;
+        p.dashDirY = dy;
+        p.invulnTimer = Math.max(p.invulnTimer, 0.38);
+        this.spawnRing(p.x, p.y, 92, '#2dd4bf');
+        this.spawnText(p.x, p.y - 36, 'TIDAL SURGE!', '#5eead4', 15);
+        this.pools.push({
+          fromPlayer: true, ownerSlot: p.slot, x: p.x, y: p.y, radius: 68,
+          dps: Math.max(6, Math.round(baseDmg * 0.45)), life: 3.4, maxLife: 3.4, tickTimer: 0.2,
+          color: '#0ea5e9',
+        });
+        break;
+      }
+      case 'eclipse_lens': {
+        p.dashCooldown = Math.max(0.4, 4.8 / cdScale);
+        p.dashCooldownTimer = p.dashCooldown;
+        p.eclipseTimer = 2.5;
+        p.eclipseAngle = 0;
+        this.spawnRing(p.x, p.y, 110, '#fde047');
+        this.spawnText(p.x, p.y - 38, 'ECLIPSE LENS!', '#fde047', 15);
+        break;
+      }
+      case 'bass_drop': {
+        p.dashCooldown = Math.max(0.4, 4.5 / cdScale);
+        p.dashCooldownTimer = p.dashCooldown;
+        p.dancerOverdriveTimer = 4.0;
+        this.screenShake = Math.max(this.screenShake, 10);
+        this.spawnRing(p.x, p.y, 200, '#e879f9');
+        this.spawnRing(p.x, p.y, 130, '#38bdf8');
+        this.spawnText(p.x, p.y - 40, 'BASS DROP!!', '#e879f9', 16);
+        if (this.lobby.mode === 'vs') {
+          for (const opp of this.players) {
+            if (!opp.alive || opp.vsTeam === p.vsTeam) continue;
+            if (Math.hypot(opp.x - p.x, opp.y - p.y) <= 205) {
+              this.damageOpponentPlayer(p, opp, Math.round(baseDmg * 1.15), p.x, p.y, 0);
+            }
+          }
+        } else {
+          for (const e of [...this.enemies]) {
+            if (Math.hypot(e.x - p.x, e.y - p.y) <= 205 + e.radius) {
+              this.damageEnemy(e, Math.round(baseDmg * 1.2), true, Math.atan2(e.y - p.y, e.x - p.x), 380, p.slot, 0, false);
+            }
+          }
+        }
+        break;
+      }
+      case 'burrow': {
+        p.dashCooldown = Math.max(0.4, 4.6 / cdScale);
+        p.dashCooldownTimer = p.dashCooldown;
+        p.burrowTimer = 1.2;
+        p.invulnTimer = Math.max(p.invulnTimer, 1.3);
+        this.spawnRing(p.x, p.y, 58, '#b45309');
+        this.spawnText(p.x, p.y - 34, 'BURROWING!', '#fb923c', 14);
+        break;
+      }
+    }
+  }
+
+  private addBoneDjHype(p: PlayerState, amount: number) {
+    if (!CHARACTER_MAP[p.characterId].isBoneDj) return;
+    p.hypeCharge = (p.hypeCharge ?? 0) + amount;
+    if (p.hypeCharge >= 100) {
+      p.hypeCharge = 0;
+      const cur = p.dancerCount ?? 0;
+      if (cur < 4) {
+        p.dancerCount = cur + 1;
+        this.spawnText(p.x, p.y - 44, `HYPE 100%! DANCER #${p.dancerCount}!`, '#e879f9', 14);
+        soundEngine.playSignatureAbility('bass_drop');
+      } else {
+        p.dancerOverdriveTimer = 3.5;
+        this.spawnText(p.x, p.y - 44, 'MAX HYPE OVERDRIVE!', '#38bdf8', 14);
+      }
+      this.spawnRing(p.x, p.y, 88, '#e879f9');
+    }
+  }
+
+  private applySignatureMeleeHitEnemy(p: PlayerState, e: Enemy, def: (typeof WEAPONS)[number], baseDmg: number) {
+    if (e.hp <= 0) return;
+    if (def.id === 'folded_katana') {
+      e.origamiMarks = (e.origamiMarks ?? 0) + 1;
+      if (e.origamiMarks >= 3) {
+        e.origamiMarks = 0;
+        const burstDmg = Math.max(18, Math.round(baseDmg * 2.2));
+        this.spawnRing(e.x, e.y, 64, '#e11d48');
+        this.spawnText(e.x, e.y - e.radius - 14, 'FOLD BURST!', '#fda4af', 14);
+        soundEngine.playSignatureAbility('paper');
+        this.damageEnemy(e, burstDmg, true, 0, 220, p.slot, 0, false);
+      }
+    } else if (def.id === 'magma_bore_drill') {
+      e.armorShred = Math.min(0.45, (e.armorShred ?? 0) + 0.05);
+      if (def.burnDuration && def.burnDps) this.applyBurnToEnemy(e, def.burnDuration, def.burnDps, p.slot, 0);
+    } else if (def.id === 'mic_stand_scythe') {
+      this.addBoneDjHype(p, 6);
+      this.healPlayer(p, 1, false);
+    } else if (def.id === 'seismic_fault_hammer' && def.burnDuration && def.burnDps) {
+      this.applyBurnToEnemy(e, def.burnDuration, def.burnDps, p.slot, 0);
+    }
+  }
+
+  private applySignatureMeleeHitVs(p: PlayerState, opp: PlayerState, def: (typeof WEAPONS)[number], wx: number, wy: number, baseDmg: number) {
+    if (def.id === 'folded_katana') {
+      opp.origamiMarks = (opp.origamiMarks ?? 0) + 1;
+      if (opp.origamiMarks >= 3) {
+        opp.origamiMarks = 0;
+        this.spawnRing(opp.x, opp.y, 64, '#e11d48');
+        this.spawnText(opp.x, opp.y - opp.radius - 14, 'FOLD BURST!', '#fda4af', 14);
+        soundEngine.playSignatureAbility('paper');
+        this.damageOpponentPlayer(p, opp, Math.round(baseDmg * 1.65), wx, wy, 0);
+      }
+    } else if (def.id === 'mic_stand_scythe') {
+      this.addBoneDjHype(p, 8);
+      this.healPlayer(p, Math.max(1, Math.round(opp.stats.maxHp * 0.01)), false);
+    } else if ((def.id === 'magma_bore_drill' || def.id === 'seismic_fault_hammer') && def.burnDuration && def.burnDps) {
+      this.applyBurnToPlayer(opp, def.burnDuration, def.burnDps, p.slot, 0);
+    }
+  }
+
+  private updateSignaturePlayerState(p: PlayerState, def: CharacterDef, dt: number) {
+    // Origami Ronin crane dash & Captain Barnacle tidal surge timers
+    if ((p.craneDashTimer ?? 0) > 0) {
+      p.craneDashTimer = Math.max(0, (p.craneDashTimer ?? 0) - dt);
+      if (Math.random() < 0.65) {
+        this.particles.push({ x: p.x, y: p.y, vx: randRange(-40, 40), vy: randRange(-40, 40), size: 4, shape: 'circle', life: 0.35, maxLife: 0.35, color: Math.random() < 0.5 ? '#fff1f2' : '#fb7185' });
+      }
+    }
+    if ((p.tidalSurgeTimer ?? 0) > 0) {
+      p.tidalSurgeTimer = Math.max(0, (p.tidalSurgeTimer ?? 0) - dt);
+      if (Math.random() < 0.6) {
+        this.pools.push({
+          fromPlayer: true, ownerSlot: p.slot, x: p.x, y: p.y, radius: 34,
+          dps: 5, life: 2.2, maxLife: 2.2, tickTimer: 0.25, color: '#0ea5e9',
+        });
+      }
+    }
+    // Tecton Subterranean Burrow: invulnerable lava tunnel ending in volcanic geyser eruption!
+    if ((p.burrowTimer ?? 0) > 0) {
+      p.burrowTimer = Math.max(0, (p.burrowTimer ?? 0) - dt);
+      p.invulnTimer = Math.max(p.invulnTimer, 0.2);
+      if (Math.random() < 0.5) {
+        this.particles.push({ x: p.x + randRange(-14, 14), y: p.y + randRange(-10, 10), vx: randRange(-30, 30), vy: randRange(-60, -20), size: 5, shape: 'circle', life: 0.4, maxLife: 0.4, color: Math.random() < 0.5 ? '#f97316' : '#78350f' });
+      }
+      if (p.burrowTimer <= 0) {
+        soundEngine.playSignatureAbility('erupt');
+        this.screenShake = Math.max(this.screenShake, 11);
+        const eruptDmg = Math.max(20, Math.round((48 + p.stats.meleeDmg * 2.4 + this.wave * 5) * (1 + p.stats.damagePct / 100) * GLOBAL_PLAYER_DMG_MULT));
+        this.spawnRing(p.x, p.y, 155, '#f97316');
+        this.spawnRing(p.x, p.y, 96, '#fde047');
+        this.spawnText(p.x, p.y - 38, 'ERUPTION!!', '#fb923c', 16);
+        if (this.lobby.mode === 'vs') {
+          for (const opp of this.players) {
+            if (!opp.alive || opp.vsTeam === p.vsTeam) continue;
+            if (Math.hypot(opp.x - p.x, opp.y - p.y) <= 160) {
+              this.damageOpponentPlayer(p, opp, eruptDmg, p.x, p.y, 0);
+              this.applyBurnToPlayer(opp, 4.0, 12, p.slot, 0);
+            }
+          }
+        } else {
+          for (const e of [...this.enemies]) {
+            if (Math.hypot(e.x - p.x, e.y - p.y) <= 160 + e.radius) {
+              e.armorShred = Math.min(0.45, (e.armorShred ?? 0) + 0.15);
+              this.damageEnemy(e, eruptDmg, true, Math.atan2(e.y - p.y, e.x - p.x), 380, p.slot, 0, false);
+              this.applyBurnToEnemy(e, 4.0, 12, p.slot, 0);
+            }
+          }
+        }
+      }
+    }
+    // Solaris Prism: 3 floating golden Prism Satellites + Eclipse Lens 360° rotating solar cross-beam!
+    if (def.isSolaris) {
+      if (!p.prismNodes || p.prismNodes.length !== 3) {
+        p.prismNodes = [0, 1, 2].map((k) => ({ x: p.x, y: p.y, ang: (Math.PI * 2 * k) / 3 }));
+      }
+      const orbitDist = (p.eclipseTimer ?? 0) > 0 ? 78 : 112;
+      const orbitSpd = (p.eclipseTimer ?? 0) > 0 ? 3.2 : 1.05;
+      for (let k = 0; k < 3; k++) {
+        const node = p.prismNodes[k];
+        node.ang += dt * orbitSpd;
+        node.x = p.x + Math.cos(node.ang) * orbitDist;
+        node.y = p.y + Math.sin(node.ang) * orbitDist;
+      }
+      if ((p.eclipseTimer ?? 0) > 0) {
+        p.eclipseTimer = Math.max(0, (p.eclipseTimer ?? 0) - dt);
+        p.eclipseAngle = (p.eclipseAngle ?? 0) + dt * 2.8;
+        const beamLen = 285;
+        const beamDmg = Math.max(8, Math.round((16 + p.stats.elementalDmg * 1.4 + this.wave * 2) * (1 + p.stats.damagePct / 100) * GLOBAL_PLAYER_DMG_MULT));
+        const rainbow = ['#fde047', '#f472b6', '#38bdf8', '#4ade80'];
+        if (Math.random() < 0.45) {
+          for (let b = 0; b < 4; b++) {
+            const ba = p.eclipseAngle + (b * Math.PI) / 2;
+            const bx = p.x + Math.cos(ba) * beamLen;
+            const by = p.y + Math.sin(ba) * beamLen;
+            this.beams.push({ x1: p.x, y1: p.y, x2: bx, y2: by, color: rainbow[b], accent: '#ffffff', width: 8, life: 0.08, maxLife: 0.08 });
+            if (this.lobby.mode === 'vs') {
+              for (const opp of this.players) {
+                if (!opp.alive || opp.vsTeam === p.vsTeam) continue;
+                const ddx = opp.x - p.x; const ddy = opp.y - p.y;
+                const proj = ddx * Math.cos(ba) + ddy * Math.sin(ba);
+                if (proj > 0 && proj < beamLen && Math.abs(-ddx * Math.sin(ba) + ddy * Math.cos(ba)) <= opp.radius + 14) {
+                  this.damageOpponentPlayer(p, opp, beamDmg, p.x, p.y, 0);
+                }
+              }
+            } else {
+              for (const e of [...this.enemies]) {
+                const ddx = e.x - p.x; const ddy = e.y - p.y;
+                const proj = ddx * Math.cos(ba) + ddy * Math.sin(ba);
+                if (proj > 0 && proj < beamLen && Math.abs(-ddx * Math.sin(ba) + ddy * Math.cos(ba)) <= e.radius + 16) {
+                  this.damageEnemy(e, beamDmg, false, ba, 25, p.slot, 0, false);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    // Bone-DJ: Backup Skeleton Dancers orbit and fire neon skull bolts!
+    if (def.isBoneDj && (p.dancerCount ?? 0) > 0) {
+      if ((p.dancerOverdriveTimer ?? 0) > 0) p.dancerOverdriveTimer = Math.max(0, (p.dancerOverdriveTimer ?? 0) - dt);
+      p.dancerFireTimer = (p.dancerFireTimer ?? 0.6) - dt * ((p.dancerOverdriveTimer ?? 0) > 0 ? 2.1 : 1.0);
+      if (p.dancerFireTimer <= 0) {
+        p.dancerFireTimer = 0.85;
+        const count = p.dancerCount ?? 0;
+        for (let k = 0; k < count; k++) {
+          const ang = this.runTimeSec * 2.2 + (Math.PI * 2 * k) / count;
+          const sx = p.x + Math.cos(ang) * 58;
+          const sy = p.y + Math.sin(ang) * 58;
+          let tx: number | null = null; let ty: number | null = null; let best = 420 * 420;
+          if (this.lobby.mode === 'vs') {
+            for (const opp of this.players) {
+              if (!opp.alive || opp.vsTeam === p.vsTeam) continue;
+              const d2 = distSq(sx, sy, opp.x, opp.y);
+              if (d2 < best) { best = d2; tx = opp.x; ty = opp.y; }
+            }
+          } else {
+            for (const e of this.enemies) {
+              const d2 = distSq(sx, sy, e.x, e.y);
+              if (d2 < best) { best = d2; tx = e.x; ty = e.y; }
+            }
+          }
+          if (tx !== null && ty !== null) {
+            const shotAng = Math.atan2(ty - sy, tx - sx);
+            this.projectiles.push({
+              fromPlayer: true, ownerSlot: p.slot, x: sx, y: sy,
+              vx: Math.cos(shotAng) * 520, vy: Math.sin(shotAng) * 520,
+              radius: 7, damage: Math.max(8, Math.round((12 + this.wave * 2) * (1 + p.stats.damagePct / 100) * GLOBAL_PLAYER_DMG_MULT)),
+              life: 1.0, spin: 0.4, color: '#e879f9', accent: '#38bdf8', knockback: 50,
+              bounces: 0, pierce: 0, aoeRadius: 0, chillDuration: 0, crit: false, hitIds: new Set(), weaponId: 'vinyl_disc_launcher',
+            });
+          }
+        }
+      }
+    }
+  }
+
+  private updateSignatureEffects(dt: number) {
+    // 1. Chrono-Chef Brass Oven Timer Domes
+    for (let i = this.ovenDomes.length - 1; i >= 0; i--) {
+      const dm = this.ovenDomes[i];
+      dm.timer -= dt;
+      dm.tickTimer -= dt;
+      const owner = this.players[dm.ownerSlot];
+      if (dm.tickTimer <= 0) {
+        dm.tickTimer = 0.35;
+        if (this.lobby.mode === 'vs' && owner) {
+          for (const opp of this.players) {
+            if (!opp.alive || opp.vsTeam === owner.vsTeam) continue;
+            if (Math.hypot(opp.x - dm.x, opp.y - dm.y) <= dm.radius + opp.radius) {
+              this.damageOpponentPlayer(owner, opp, Math.round(dm.dps * 0.4), dm.x, dm.y, 0);
+            }
+          }
+        } else {
+          for (const e of [...this.enemies]) {
+            if (Math.hypot(e.x - dm.x, e.y - dm.y) <= dm.radius + e.radius) {
+              e.chillTimer = Math.max(e.chillTimer, 0.5);
+              this.damageEnemy(e, Math.max(4, Math.round(dm.dps * 0.4)), false, 0, 0, dm.ownerSlot, 0.5, false);
+            }
+          }
+        }
+      }
+      if (dm.timer <= 0) {
+        soundEngine.playSignatureAbility('oven_ding');
+        this.spawnRing(dm.x, dm.y, dm.radius * 1.15, '#fde047');
+        this.spawnText(dm.x, dm.y - 24, 'DING! SOUFFLE!', '#fbbf24', 16);
+        for (const ally of this.players) {
+          if (!ally.alive) continue;
+          if (this.lobby.mode === 'vs' && owner && ally.vsTeam !== owner.vsTeam) continue;
+          if (Math.hypot(ally.x - dm.x, ally.y - dm.y) <= dm.radius + ally.radius + 16) {
+            this.healPlayer(ally, Math.max(6, Math.round(ally.stats.maxHp * 0.1)), true);
+          }
+        }
+        if (this.lobby.mode === 'vs' && owner) {
+          for (const opp of this.players) {
+            if (!opp.alive || opp.vsTeam === owner.vsTeam) continue;
+            if (Math.hypot(opp.x - dm.x, opp.y - dm.y) <= dm.radius + opp.radius) {
+              this.damageOpponentPlayer(owner, opp, Math.round(dm.dps * 2.2), dm.x, dm.y, 0);
+            }
+          }
+        } else {
+          for (const e of [...this.enemies]) {
+            if (Math.hypot(e.x - dm.x, e.y - dm.y) <= dm.radius + e.radius) {
+              this.damageEnemy(e, Math.round(dm.dps * 2.4), true, Math.atan2(e.y - dm.y, e.x - dm.x), 300, dm.ownerSlot, 0, false);
+            }
+          }
+        }
+        this.ovenDomes.splice(i, 1);
+      }
+    }
+    // 2. Tecton Racing Lava Fissures
+    for (let i = this.fissures.length - 1; i >= 0; i--) {
+      const f = this.fissures[i];
+      f.life -= dt;
+      f.tickTimer -= dt;
+      f.x += f.vx * dt;
+      f.y += f.vy * dt;
+      if (f.trail.length === 0 || Math.hypot(f.x - f.trail[f.trail.length - 1].x, f.y - f.trail[f.trail.length - 1].y) >= 18) {
+        f.trail.push({ x: f.x, y: f.y });
+      }
+      if (f.tickTimer <= 0) {
+        f.tickTimer = 0.14;
+        const owner = this.players[f.ownerSlot];
+        this.spawnRing(f.x, f.y, f.radius, '#f97316');
+        if (this.lobby.mode === 'vs' && owner) {
+          for (const opp of this.players) {
+            if (!opp.alive || opp.vsTeam === owner.vsTeam) continue;
+            if (Math.hypot(opp.x - f.x, opp.y - f.y) <= f.radius + opp.radius) {
+              this.damageOpponentPlayer(owner, opp, f.damage, f.x, f.y, 0);
+              this.applyBurnToPlayer(opp, 3.0, 9, owner.slot, 0);
+            }
+          }
+        } else {
+          for (const e of [...this.enemies]) {
+            if (Math.hypot(e.x - f.x, e.y - f.y) <= f.radius + e.radius) {
+              this.damageEnemy(e, f.damage, false, Math.atan2(e.y - f.y, e.x - f.x), 140, f.ownerSlot, 0, false);
+              this.applyBurnToEnemy(e, 3.0, 9, f.ownerSlot, 0);
+            }
+          }
+        }
+      }
+      if (f.life <= 0) this.fissures.splice(i, 1);
+    }
+    // 3. Conductor Vex 3-Pulse Drop the Beat Tempo Rings
+    for (let i = this.beatPulses.length - 1; i >= 0; i--) {
+      const bp = this.beatPulses[i];
+      bp.timer -= dt;
+      if (bp.timer <= 0) {
+        bp.pulsesLeft -= 1;
+        bp.timer = 0.42;
+        const owner = this.players[bp.ownerSlot];
+        soundEngine.playSignatureAbility('symphony');
+        this.spawnRing(bp.x, bp.y, bp.radius, bp.pulsesLeft === 0 ? '#fde047' : '#c084fc');
+        for (const ally of this.players) {
+          if (!ally.alive) continue;
+          if (this.lobby.mode === 'vs' && owner && ally.vsTeam !== owner.vsTeam) continue;
+          if (Math.hypot(ally.x - bp.x, ally.y - bp.y) <= bp.radius + ally.radius) {
+            ally.dashSurgeTimer = Math.max(ally.dashSurgeTimer, 2.0);
+            ally.shieldHp = Math.min(Math.round(ally.stats.maxHp * 0.3), ally.shieldHp + 8);
+          }
+        }
+        if (this.lobby.mode === 'vs' && owner) {
+          for (const opp of this.players) {
+            if (!opp.alive || opp.vsTeam === owner.vsTeam) continue;
+            if (Math.hypot(opp.x - bp.x, opp.y - bp.y) <= bp.radius + opp.radius) {
+              this.damageOpponentPlayer(owner, opp, bp.damage, bp.x, bp.y, 0);
+            }
+          }
+        } else {
+          for (const e of [...this.enemies]) {
+            if (Math.hypot(e.x - bp.x, e.y - bp.y) <= bp.radius + e.radius) {
+              this.damageEnemy(e, bp.damage, false, Math.atan2(e.y - bp.y, e.x - bp.x), 260, bp.ownerSlot, 0, false);
+            }
+          }
+        }
+        if (bp.pulsesLeft <= 0) this.beatPulses.splice(i, 1);
+      }
+    }
+    // 4. Captain Barnacle Kraken Tentacle Bursts
+    for (let i = this.tentacleBursts.length - 1; i >= 0; i--) {
+      this.tentacleBursts[i].life -= dt;
+      if (this.tentacleBursts[i].life <= 0) this.tentacleBursts.splice(i, 1);
     }
   }
 
@@ -1368,7 +1946,7 @@ export class MelonCatEngine {
       // Determine overall champion(s)
       const maxWins = Math.max(...this.players.map((p) => p.vsRoundWins));
       const champs = this.players.filter((p) => p.vsRoundWins === maxWins);
-      if (this.lobby.vsFormat === '2v2') {
+      if (this.lobby.vsFormat !== 'brawl') {
         const t = champs[0].vsTeam;
         this.vsWinnerText = t === 0 ? 'Team Coral Wins!' : 'Team Cobalt Wins!';
       } else if (champs.length === 1) {
@@ -1416,6 +1994,15 @@ export class MelonCatEngine {
   setPlayerCount(count: 1 | 2 | 3 | 4) {
     soundEngine.unlock();
     this.lobby.playerCount = count;
+    if (this.lobby.mode === 'vs') {
+      if (count === 3 && this.lobby.vsFormat !== '2v1' && this.lobby.vsFormat !== 'brawl') {
+        this.lobby.vsFormat = 'brawl';
+      } else if (count === 4 && this.lobby.vsFormat !== '2v2' && this.lobby.vsFormat !== '3v1' && this.lobby.vsFormat !== 'brawl') {
+        this.lobby.vsFormat = 'brawl';
+      } else if (count < 3) {
+        this.lobby.vsFormat = 'brawl';
+      }
+    }
     this.save.lastPlayerCount = count;
     persistSaveData(this.save);
     this.emitSnapshot();
@@ -1492,8 +2079,10 @@ export class MelonCatEngine {
     if (mode === 'vs' && this.lobby.playerCount < 2) {
       this.lobby.playerCount = 2;
     }
-    if (mode === 'vs' && this.lobby.playerCount !== 4) {
-      this.lobby.vsFormat = 'brawl';
+    if (mode === 'vs') {
+      if (this.lobby.playerCount === 3 && this.lobby.vsFormat !== '2v1') this.lobby.vsFormat = 'brawl';
+      else if (this.lobby.playerCount === 4 && this.lobby.vsFormat !== '2v2' && this.lobby.vsFormat !== '3v1') this.lobby.vsFormat = 'brawl';
+      else if (this.lobby.playerCount < 3) this.lobby.vsFormat = 'brawl';
     }
     const p1Def = CHARACTER_MAP[this.lobby.slots[0].characterId];
     this.applyArenaShape(this.getEffectiveArenaShape(p1Def.id));
@@ -1507,7 +2096,34 @@ export class MelonCatEngine {
 
   setVsFormat(format: VsMatchFormat) {
     soundEngine.unlock();
-    this.lobby.vsFormat = this.lobby.playerCount === 4 ? format : 'brawl';
+    const pc = this.lobby.playerCount;
+    if (format === '2v1' && pc === 3) {
+      this.lobby.vsFormat = '2v1';
+      this.lobby.customTeams = [0, 0, 1, 1];
+    } else if (format === '2v2' && pc === 4) {
+      this.lobby.vsFormat = '2v2';
+      this.lobby.customTeams = [0, 0, 1, 1];
+    } else if (format === '3v1' && pc === 4) {
+      this.lobby.vsFormat = '3v1';
+      this.lobby.customTeams = [0, 0, 0, 1];
+    } else {
+      this.lobby.vsFormat = 'brawl';
+    }
+    this.emitSnapshot();
+  }
+
+  setVsCustomTeam(slot: PlayerSlotIndex, team: 0 | 1) {
+    soundEngine.unlock();
+    const next: [number, number, number, number] = [...this.lobby.customTeams];
+    next[slot] = team;
+    // Safety guard: ensure at least 1 active player remains on each team
+    const activeTeams = next.slice(0, this.lobby.playerCount);
+    if (!activeTeams.includes(0) || !activeTeams.includes(1)) {
+      this.showToast('Need at least 1 player per team!');
+      this.emitSnapshot();
+      return;
+    }
+    this.lobby.customTeams = next;
     this.emitSnapshot();
   }
 
@@ -1522,6 +2138,7 @@ export class MelonCatEngine {
     this.lobby = {
       mode: 'standard',
       vsFormat: 'brawl',
+      customTeams: [0, 0, 1, 1],
       playerCount: this.save.lastPlayerCount,
       danger: this.save.lastDanger,
       slots: [0, 1, 2, 3].map((i) => ({
@@ -1545,6 +2162,7 @@ export class MelonCatEngine {
     this.lobby = {
       mode: 'standard',
       vsFormat: 'brawl',
+      customTeams: [0, 0, 1, 1],
       playerCount: 1,
       danger: 0,
       slots: [0, 1, 2, 3].map((i) => ({
@@ -1712,13 +2330,14 @@ export class MelonCatEngine {
     const weapons: OwnedWeapon[] = [];
 
     if (def.maxWeapons > 0) {
+      const startTier: WeaponTier = this.lobby.mode === 'boss_rush' ? 4 : 1;
       if (def.chaosWaveShift) {
         for (let k = 0; k < 2; k++) {
           const rw = WEAPONS[Math.floor(Math.random() * WEAPONS.length)];
-          weapons.push({ uid: uid(), id: rw.id, tier: 1, angle: 0, cooldownTimer: 0.25, recoil: 0, swingProgress: 0, swingDir: 1, shotCounter: 0 });
+          weapons.push({ uid: uid(), id: rw.id, tier: startTier, angle: 0, cooldownTimer: 0.25, recoil: 0, swingProgress: 0, swingDir: 1, shotCounter: 0 });
         }
       } else if (startingWeapon) {
-        weapons.push({ uid: uid(), id: startingWeapon, tier: 1, angle: 0, cooldownTimer: 0.25, recoil: 0, swingProgress: 0, swingDir: 1, shotCounter: 0 });
+        weapons.push({ uid: uid(), id: startingWeapon, tier: startTier, angle: 0, cooldownTimer: 0.25, recoil: 0, swingProgress: 0, swingDir: 1, shotCounter: 0 });
       }
     }
 
@@ -1812,6 +2431,12 @@ export class MelonCatEngine {
   private recalcPlayerStats(p: PlayerState) {
     const prevMax = p.stats.maxHp;
     const ratio = prevMax > 0 ? p.hp / prevMax : 1;
+    const isBonusMode =
+      this.lobby.mode === 'blob_madness' ||
+      this.lobby.mode === 'mirror_arena' ||
+      this.lobby.mode === 'junkyard' ||
+      this.lobby.mode === 'gym';
+    const isVsMode = this.lobby.mode === 'vs';
     p.stats = computePlayerStats(p.characterId, p.levelUpBonus, p.itemCounts, {
       wave: this.wave,
       teamLevel: p.level,
@@ -1820,10 +2445,13 @@ export class MelonCatEngine {
       tempWaveMeleeBonus: p.tempWaveMeleeBonus,
       vampireHpGained: p.vampireHpGained,
       hpRatio: ratio,
+      waveProgressionMult: isBonusMode ? 2 : 1,
+      maxOutScaling: isVsMode,
     });
-    // Gym Bro Cat cumulative wave-based muscle growth (W3/6/10/14/18/20 -> up to +140% Dmg, -25% Spd at W20)
+    // Gym Bro Cat cumulative wave-based muscle growth (2x faster in bonus modes; maxed in VS!)
     if (CHARACTER_MAP[p.characterId].gymMuscle) {
-      const stage = getGymMuscleStage(this.wave);
+      const effWave = isVsMode ? 20 : isBonusMode ? Math.min(20, 1 + Math.max(0, this.wave - 1) * 2) : this.wave;
+      const stage = getGymMuscleStage(effWave);
       p.gymMuscleStage = stage;
       const bonus = getGymMuscleBonuses(stage);
       p.stats.damagePct += bonus.damagePct;
@@ -1902,11 +2530,19 @@ export class MelonCatEngine {
       ps.level = 1;
       ps.xp = 0;
       ps.xpToNext = getXpForLevel(1, 1);
-      ps.vsTeam = this.lobby.mode === 'vs' && this.lobby.vsFormat === '2v2' ? Math.floor(i / 2) : i;
+      ps.vsTeam =
+        this.lobby.mode === 'vs' && this.lobby.vsFormat !== 'brawl'
+          ? this.lobby.customTeams[i] ?? (i < 2 ? 0 : 1)
+          : i;
       this.players.push(ps);
     }
 
     if (this.lobby.mode === 'vs') {
+      if (this.players.length < 2) {
+        this.showToast('VS Mode needs at least 2 players!');
+        this.emitSnapshot();
+        return;
+      }
       // VS Mode simultaneous draft: 10 Tier III-IV level-ups per player first!
       for (const p of this.players) {
         p.weapons = [];
@@ -1926,14 +2562,23 @@ export class MelonCatEngine {
 
   private rollVsWeaponChoices(p: PlayerState): WeaponId[] {
     const def = CHARACTER_MAP[p.characterId];
+    // Brewster + 3 new Exclusive-Shop characters strictly draft only their 4 signature weapons!
+    if (def.isBrewster) {
+      return [...BREWSTER_POTION_IDS];
+    }
+    if (def.isExclusiveShop) {
+      return WEAPONS.filter((w) => w.exclusiveTo === def.id).map((w) => w.id);
+    }
+    const exclusives = WEAPONS.filter((w) => w.exclusiveTo === def.id).map((w) => w.id);
     const pool = WEAPONS.filter(
-      (w) => (!w.exclusiveTo || w.exclusiveTo === def.id) && (!def.onlyMelee || w.kind === 'melee')
+      (w) => !w.exclusiveTo && (!def.onlyMelee || w.kind === 'melee')
     );
-    const copy = [...(pool.length > 0 ? pool : WEAPONS)];
-    const chosen: WeaponId[] = [];
+    const copy = [...(pool.length > 0 ? pool : WEAPONS.filter((w) => !w.exclusiveTo))];
+    const chosen: WeaponId[] = [...exclusives];
     while (chosen.length < 8 && copy.length > 0) {
       const idx = Math.floor(Math.random() * copy.length);
-      chosen.push(copy.splice(idx, 1)[0].id);
+      const id = copy.splice(idx, 1)[0].id;
+      if (!chosen.includes(id)) chosen.push(id);
     }
     return chosen;
   }
@@ -2073,11 +2718,15 @@ export class MelonCatEngine {
       p.vsFunShopPicked = false;
       const fa = p.funAbilityId ? FUN_ABILITY_MAP[p.funAbilityId] : null;
       p.dashCooldown = fa ? fa.cooldown : 1.75;
-      p.mechStage = 3;
+      p.mechStage = 4; // Maxed out in VS Mode!
       p.skyFlightReady = true;
       p.skyFlightTimer = 0;
-      p.gymMuscleStage = getGymMuscleStage(roundNum * 3);
+      p.gymMuscleStage = getGymMuscleStage(20); // Maxed out in VS Mode!
       p.gymSmashTriggered = false;
+      p.fueledTimer = 0;
+      p.burnTimer = 0;
+      p.burnIsDouble = false;
+      p.burnTickAccum = 0;
     }
     this.positionPlayersForWaveStart();
     this.deployWaveSummonsAndStructures();
@@ -2212,11 +2861,28 @@ export class MelonCatEngine {
     const count = this.players.length;
     const cx = this.arenaW / 2;
     const cy = this.arenaH / 2;
+    const isVs = this.lobby.mode === 'vs';
     const spread = count === 1 ? 0 : 72;
     this.players.forEach((p, idx) => {
       if (count === 1) {
         p.x = cx;
         p.y = cy;
+      } else if (isVs) {
+        const rx = cx * 0.72;
+        const ry = cy * 0.72;
+        let ang = -Math.PI / 2 + (Math.PI * 2 * idx) / count;
+        if (count === 2) {
+          ang = idx === 0 ? Math.PI : 0; // Left vs Right
+        } else if (count === 3) {
+          ang = idx === 0 ? -Math.PI / 2 : idx === 1 ? Math.PI * 0.8 : Math.PI * 0.2; // Top, Bottom-Left, Bottom-Right
+        } else if (count === 4) {
+          // Match 4P layout: P1 top-left, P2 bottom-left, P3 top-right, P4 bottom-right
+          ang = idx === 0 ? -Math.PI * 0.75 : idx === 1 ? Math.PI * 0.75 : idx === 2 ? -Math.PI * 0.25 : Math.PI * 0.25;
+        }
+        const pos = this.clampToArena(cx + Math.cos(ang) * rx, cy + Math.sin(ang) * ry, p.radius);
+        p.x = pos.x;
+        p.y = pos.y;
+        p.facing = pos.x <= cx ? 1 : -1;
       } else {
         const ang = -Math.PI / 2 + (Math.PI * 2 * idx) / count;
         const pos = this.clampToArena(cx + Math.cos(ang) * spread, cy + Math.sin(ang) * spread, p.radius);
@@ -2258,13 +2924,19 @@ export class MelonCatEngine {
         ? waveNum === 10 || (this.isEndless && waveNum % 10 === 0)
         : waveNum === 10 || waveNum === 20 || (this.isEndless && waveNum % 10 === 0);
     const timeMult = CHARACTER_MAP[this.players[0]?.characterId ?? 'melon_cat'].waveDurationMult ?? 1;
-    this.waveDuration = getWaveDuration(waveNum, timeMult);
+    // All boss waves double their countdown timer (W10 & W20 already doubled in getWaveDuration)
+    const bossTimeMult = this.isBossWave && waveNum !== 10 && waveNum !== 20 ? 2 : 1;
+    this.waveDuration = getWaveDuration(waveNum, timeMult) * bossTimeMult;
     this.waveTimeLeft = this.waveDuration;
     this.phase = 'PLAYING';
     this.enemies = [];
     this.illusions = [];
     this.pools = [];
     this.beams = [];
+    this.ovenDomes = [];
+    this.fissures = [];
+    this.beatPulses = [];
+    this.tentacleBursts = [];
     this.delayedSlashes = [];
     this.delayedMortars = [];
     this.telegraphs = [];
@@ -2299,32 +2971,37 @@ export class MelonCatEngine {
         const bonus = rk === 'armor' ? 2 : 7;
         p.levelUpBonus[rk] = (p.levelUpBonus[rk] ?? 0) + bonus;
       }
-      // THE NEW MECH progressive wave evolutions!
+      // THE NEW MECH progressive wave evolutions (2x faster in 10-wave bonus modes)!
       if (def.isNewMech) {
         const prevStage = p.mechStage ?? 1;
+        const effMechWave = isBonusMode ? Math.min(20, 1 + Math.max(0, waveNum - 1) * 2) : waveNum;
         const nextStage: 1 | 2 | 3 | 4 =
-          waveNum >= 15 ? 4 : waveNum >= 10 ? 3 : waveNum >= 5 ? 2 : 1;
+          effMechWave >= 15 ? 4 : effMechWave >= 10 ? 3 : effMechWave >= 5 ? 2 : 1;
         p.mechStage = nextStage;
         p.skyFlightReady = nextStage >= 3;
         p.skyFlightTimer = 0;
         p.skyFlightBombTimer = 0;
         p.mechPunchTimer = 0.15;
         p.mechLeftGunTimer = 0.35;
+        p.mechShoulderTimer = 1.2;
+        p.mechEmpTimer = 2.6;
+        p.mechRocketTimer = 1.8;
         if (nextStage > prevStage) {
           if (nextStage === 2) {
-            this.showToast(`P${p.slot + 1} New Mech unlocked Left Mechanical Arm!`);
+            this.showToast(`P${p.slot + 1} New Mech unlocked Left Cannon & Shoulder Lasers!`);
           } else if (nextStage === 3) {
-            this.showToast(`P${p.slot + 1} New Mech unlocked Mechanical Legs (Sky Flight)!`);
+            this.showToast(`P${p.slot + 1} New Mech unlocked Sky Flight & EMP Pulse!`);
           } else if (nextStage === 4) {
-            this.showToast(`P${p.slot + 1} New Mech unlocked Helmet (2× Bombs & Blast)!`);
+            this.showToast(`P${p.slot + 1} New Mech unlocked Helmet & Rocket Pods!`);
           }
           soundEngine.playUnlock();
         }
       }
-      // Gym Bro Cat wave muscle milestone check & mid-round ground smash reset
+      // Gym Bro Cat wave muscle milestone check (2x faster in bonus modes) & mid-round smash reset
       if (def.gymMuscle) {
         const prevM = p.gymMuscleStage ?? 0;
-        const nextM = getGymMuscleStage(waveNum);
+        const effGymWave = isBonusMode ? Math.min(20, 1 + Math.max(0, waveNum - 1) * 2) : waveNum;
+        const nextM = getGymMuscleStage(effGymWave);
         p.gymMuscleStage = nextM;
         p.gymSmashTriggered = false;
         this.recalcPlayerStats(p);
@@ -2338,6 +3015,10 @@ export class MelonCatEngine {
       }
       p.grabbedTimer = 0;
       p.thrownTimer = 0;
+      p.fueledTimer = 0;
+      p.burnTimer = 0;
+      p.burnIsDouble = false;
+      p.burnTickAccum = 0;
     }
 
     this.positionPlayersForWaveStart();
@@ -2665,9 +3346,9 @@ export class MelonCatEngine {
       return chosen;
     }
 
-    // Remove ALL HP Regeneration upgrades in VS Mode!
+    // Remove HP Regeneration, Luck, Harvesting & Healing Bonus upgrades in VS Mode!
     const pool = STAT_UPGRADE_POOL.filter((entry) =>
-      this.lobby.mode === 'vs' ? entry.stat !== 'hpRegen' : true
+      this.lobby.mode === 'vs' ? !VS_BANNED_LEVEL_STATS.has(entry.stat) : true
     );
     const chosen: UpgradeChoice[] = [];
     for (let i = 0; i < 4 && pool.length > 0; i++) {
@@ -2757,12 +3438,16 @@ export class MelonCatEngine {
     const allowedWeapons =
       def.maxWeapons === 0
         ? []
-        : WEAPONS.filter(
-            (w) =>
-              (!w.exclusiveTo || w.exclusiveTo === def.id) &&
-              (!def.onlyMelee || w.kind === 'melee') &&
-              !isBanned('weapon', w.id)
-          );
+        : def.isBrewster
+          ? WEAPONS.filter((w) => BREWSTER_POTION_IDS.includes(w.id) && !isBanned('weapon', w.id))
+          : def.isExclusiveShop
+            ? WEAPONS.filter((w) => w.exclusiveTo === def.id && !isBanned('weapon', w.id))
+            : WEAPONS.filter(
+                (w) =>
+                  (!w.exclusiveTo || w.exclusiveTo === def.id) &&
+                  (!def.onlyMelee || w.kind === 'melee') &&
+                  !isBanned('weapon', w.id)
+              );
 
     const allowedStructures = STRUCTURES.filter((st) => !isBanned('structure', st.id));
 
@@ -2893,11 +3578,14 @@ export class MelonCatEngine {
       this.updateTexts(dt);
 
       const aliveTeams = new Set(alivePlayers.map((p) => p.vsTeam));
-      if (aliveTeams.size <= 1 || this.waveTimeLeft <= 0) {
+      const totalTeams = new Set(this.players.map((p) => p.vsTeam));
+      if (totalTeams.size >= 2 && (aliveTeams.size <= 1 || this.waveTimeLeft <= 0)) {
         this.vsRoundEndDelay += dt;
         if (this.vsRoundEndDelay >= 0.85) {
           this.finishVsRound(alivePlayers);
         }
+      } else {
+        this.vsRoundEndDelay = 0;
       }
       this.snapshotTimer += dt;
       if (this.snapshotTimer >= 0.08) {
@@ -2922,6 +3610,7 @@ export class MelonCatEngine {
     this.updateLandmines(dt);
     this.updatePools(dt);
     this.updateBeams(dt);
+    this.updateSignatureEffects(dt);
     this.updateDelayedSlashes(dt);
     this.updateDelayedMortars(dt);
     this.updateIllusions(dt);
@@ -3071,15 +3760,39 @@ export class MelonCatEngine {
     if (p.dashCooldownTimer > 0) p.dashCooldownTimer -= dt;
     if (p.dashSurgeTimer > 0) p.dashSurgeTimer -= dt;
 
+    // Brotato-style discrete 1 HP regeneration ticks (faster interval per regen point!)
     if (p.stats.hpRegen > 0 && p.hp < p.stats.maxHp) {
-      const healMult = 1 + p.stats.healingBonusPct / 100;
-      p.regenAccum += p.stats.hpRegen * healMult * dt;
-      if (p.regenAccum >= 1) {
-        const gain = Math.floor(p.regenAccum);
-        p.regenAccum -= gain;
-        this.healPlayer(p, gain, false);
+      const healMult = Math.max(0.25, 1 + p.stats.healingBonusPct / 100);
+      const effRegen = Math.max(0.1, p.stats.hpRegen * healMult);
+      const tickInterval = Math.max(0.2, 5.0 / (1 + Math.max(0, effRegen - 1) * 0.25));
+      p.regenAccum += dt;
+      if (p.regenAccum >= tickInterval) {
+        p.regenAccum -= tickInterval;
+        this.healPlayer(p, 1, false);
       }
+    } else if (p.hp >= p.stats.maxHp) {
+      p.regenAccum = 0;
     }
+
+    // Player Fueled & Burning discrete 1s ticks (VS mode / hazards)
+    if ((p.fueledTimer ?? 0) > 0) p.fueledTimer = Math.max(0, (p.fueledTimer ?? 0) - dt);
+    if ((p.burnTimer ?? 0) > 0) {
+      p.burnTimer = Math.max(0, (p.burnTimer ?? 0) - dt);
+      p.burnTickAccum = (p.burnTickAccum ?? 0) + dt;
+      if (p.burnTickAccum >= 1.0) {
+        p.burnTickAccum -= 1.0;
+        const bDmg = Math.max(1, Math.round(p.burnDps ?? 4));
+        const bColor = p.burnIsDouble ? '#fef08a' : '#ff6e3a';
+        soundEngine.playBurnCrackle(Boolean(p.burnIsDouble));
+        this.spawnText(p.x, p.y - 32, `-${bDmg} BURN`, bColor, p.burnIsDouble ? 13 : 11);
+        p.hp = Math.max(1, p.hp - bDmg);
+        if (p.hp <= 1 && this.lobby.mode === 'vs') p.alive = false;
+      }
+      if (p.burnTimer <= 0) p.burnIsDouble = false;
+    }
+
+    // 8 SIGNATURE EXPANSION: per-player live mechanics (Solaris Prisms, Bone-DJ dancers, Burrow, Tidal Surge, Crane Dash, Eclipse Lens)
+    this.updateSignaturePlayerState(p, def, dt);
 
     // Juice Bomber passive pulse
     if (def.explodeOnHit) {
@@ -3134,7 +3847,18 @@ export class MelonCatEngine {
       const ca = p.confuseDirAngle ?? 0;
       mv = { x: Math.cos(ca), y: Math.sin(ca) };
     }
-    const moveSpeed = 248 * (1 + p.stats.moveSpeedPct / 100);
+    // Teammates (and Blobit) walking on Blobit's pink slime trail get a strong speed boost!
+    let slimeAllyBoost = 1;
+    for (const pl of this.pools) {
+      if (pl.isSlimeTrail && Math.hypot(p.x - pl.x, p.y - pl.y) <= pl.radius + p.radius * 0.65) {
+        const owner = pl.ownerSlot >= 0 ? this.players[pl.ownerSlot] : null;
+        if (owner && (this.lobby.mode !== 'vs' || owner.vsTeam === p.vsTeam)) {
+          slimeAllyBoost = 1.48;
+          break;
+        }
+      }
+    }
+    const moveSpeed = 248 * (1 + p.stats.moveSpeedPct / 100) * slimeAllyBoost;
     if ((p.thrownTimer ?? 0) > 0) {
       p.thrownTimer = (p.thrownTimer ?? 0) - dt;
       p.vx = p.thrownVx ?? 0;
@@ -3242,12 +3966,14 @@ export class MelonCatEngine {
             x: p.x + Math.cos(punchAng) * 32,
             y: p.y + Math.sin(punchAng) * 32,
             angle: punchAng,
-            arcWidth: 0.9,
+            arcWidth: 1.05,
             range: reach,
             color: '#ffaa44',
             accent: '#ffe082',
-            life: 0.14,
-            maxLife: 0.14,
+            life: 0.24,
+            maxLife: 0.24,
+            isMechPunch: true,
+            swingDir: Math.random() < 0.5 ? 1 : -1,
           });
           for (const e of this.enemies) {
             const dx = e.x - p.x;
@@ -3306,10 +4032,82 @@ export class MelonCatEngine {
             soundEngine.playShoot(false);
           }
         }
+
+        // NEW TECH GADGET #1 (Stage 2+): Twin Shoulder Laser Turrets!
+        if (stage >= 2 && this.enemies.length > 0) {
+          p.mechShoulderTimer = (p.mechShoulderTimer ?? 0) - dt;
+          if (p.mechShoulderTimer <= 0) {
+            p.mechShoulderTimer = Math.max(0.75, 1.55 / atkScale);
+            const sorted = [...this.enemies]
+              .sort((a, b) => distSq(p.x, p.y, a.x, a.y) - distSq(p.x, p.y, b.x, b.y))
+              .slice(0, 2);
+            const sDmg = Math.max(10, Math.round((20 + p.stats.elementalDmg * 1.3 + stage * 5) * (1 + p.stats.damagePct / 100) * GLOBAL_PLAYER_DMG_MULT));
+            sorted.forEach((t, idx) => {
+              const sx = p.x + (idx === 0 ? -18 : 18);
+              const sy = p.y - 24;
+              this.beams.push({ x1: sx, y1: sy, x2: t.x, y2: t.y, color: '#38bdf8', accent: '#ffffff', width: 5, life: 0.16, maxLife: 0.16 });
+              this.damageEnemy(t, sDmg, false, Math.atan2(t.y - sy, t.x - sx), 85, p.slot, 0, true);
+            });
+            soundEngine.playZap();
+          }
+        }
+
+        // NEW TECH GADGET #2 (Stage 3+): EMP Shockwave Pulse Ring!
+        if (stage >= 3 && this.enemies.length > 0) {
+          p.mechEmpTimer = (p.mechEmpTimer ?? 0) - dt;
+          if (p.mechEmpTimer <= 0) {
+            p.mechEmpTimer = 3.2;
+            const empRad = 185;
+            const empDmg = Math.max(14, Math.round((26 + p.stats.elementalDmg * 1.6 + stage * 6) * (1 + p.stats.damagePct / 100) * GLOBAL_PLAYER_DMG_MULT));
+            this.spawnRing(p.x, p.y, empRad, '#38bdf8');
+            soundEngine.playZap();
+            for (const e of this.enemies) {
+              if (Math.hypot(e.x - p.x, e.y - p.y) <= empRad + e.radius) {
+                this.damageEnemy(e, empDmg, false, Math.atan2(e.y - p.y, e.x - p.x), 210, p.slot, 1.8, true);
+              }
+            }
+          }
+        }
+
+        // NEW TECH GADGET #3 (Stage 4 / VS Start): Twin Homing Mini-Rocket Pods!
+        if (stage >= 4 && this.enemies.length > 0) {
+          p.mechRocketTimer = (p.mechRocketTimer ?? 0) - dt;
+          if (p.mechRocketTimer <= 0) {
+            p.mechRocketTimer = 2.0;
+            const rDmg = Math.max(18, Math.round((34 + p.stats.rangedDmg * 1.5 + stage * 6) * (1 + p.stats.damagePct / 100) * GLOBAL_PLAYER_DMG_MULT));
+            for (let k = -1; k <= 1; k += 2) {
+              const a = (p.mechRightArmAngle ?? 0) + k * 0.55;
+              this.projectiles.push({
+                fromPlayer: true,
+                fromEngineering: true,
+                ownerSlot: p.slot,
+                x: p.x + k * 20,
+                y: p.y - 18,
+                vx: Math.cos(a) * 440,
+                vy: Math.sin(a) * 440,
+                radius: 9,
+                damage: rDmg,
+                life: 2.2,
+                color: '#f59e0b',
+                accent: '#fef08a',
+                knockback: 180,
+                bounces: 0,
+                pierce: 0,
+                aoeRadius: 68,
+                chillDuration: 0,
+                homing: true,
+                crit: false,
+                hitIds: new Set(),
+                weaponId: 'rivet_flak',
+              });
+            }
+            soundEngine.playShoot(true);
+          }
+        }
       }
     }
 
-    // THE FINAL MELON: Active 17.5s boss transformation — boss-sized stomp, boss attacks & full heal revert!
+    // THE FINAL MELON: Active 10s boss transformation — all 11 bosses w/ unique updated kits & full heal revert!
     if (p.morphBossId && (p.morphTimer ?? 0) > 0) {
       p.morphTimer = Math.max(0, (p.morphTimer ?? 0) - dt);
       const arch = BOSS_ARCHETYPE_MAP[p.morphBossId];
@@ -3341,47 +4139,106 @@ export class MelonCatEngine {
         const idx = p.morphMoveIdx ?? 0;
         p.morphMoveIdx = idx + 1;
         if (p.morphBossId === 'old_mech') {
+          // Homing missile salvo + scrap rocket blast
           for (let k = -1; k <= 1; k++) {
-            this.projectiles.push({ fromPlayer: true, ownerSlot: p.slot, x: p.x, y: p.y, vx: Math.cos(aim + k * 0.2) * 520, vy: Math.sin(aim + k * 0.2) * 520, radius: 11, damage: mDmg, life: 1.8, color: '#f59e0b', accent: '#fef08a', knockback: 220, bounces: 0, pierce: 0, aoeRadius: 72, chillDuration: 0, crit: false, hitIds: new Set() });
+            this.projectiles.push({ fromPlayer: true, ownerSlot: p.slot, x: p.x, y: p.y, vx: Math.cos(aim + k * 0.25) * 540, vy: Math.sin(aim + k * 0.25) * 540, radius: 11, damage: mDmg, life: 2.0, color: '#f59e0b', accent: '#fef08a', knockback: 220, bounces: 0, pierce: 0, aoeRadius: 78, chillDuration: 0, homing: true, crit: false, hitIds: new Set(), weaponId: 'rivet_flak' });
           }
           soundEngine.playShoot(true);
         } else if (p.morphBossId === 'big_al') {
-          this.spawnRing(p.x, p.y, 240, '#ef4444');
-          this.screenShake = Math.max(this.screenShake, 8);
+          // Barbell shock slam + dumbbell fan
+          this.spawnRing(p.x, p.y, 260, '#ef4444');
+          this.screenShake = Math.max(this.screenShake, 9);
           for (const e of this.enemies) {
-            if (Math.hypot(e.x - p.x, e.y - p.y) <= 240 + e.radius) {
-              this.damageEnemy(e, mDmg, false, Math.atan2(e.y - p.y, e.x - p.x), 340, p.slot, 0, false);
+            if (Math.hypot(e.x - p.x, e.y - p.y) <= 260 + e.radius) {
+              this.damageEnemy(e, mDmg, false, Math.atan2(e.y - p.y, e.x - p.x), 360, p.slot, 0, false);
             }
           }
           for (let k = -2; k <= 2; k++) {
-            this.projectiles.push({ fromPlayer: true, ownerSlot: p.slot, x: p.x, y: p.y, vx: Math.cos(aim + k * 0.22) * 440, vy: Math.sin(aim + k * 0.22) * 440, radius: 12, damage: Math.round(mDmg * 0.72), life: 1.3, color: '#94a3b8', accent: '#ef4444', knockback: 240, bounces: 0, pierce: 1, aoeRadius: 0, chillDuration: 0, crit: false, hitIds: new Set() });
+            this.projectiles.push({ fromPlayer: true, ownerSlot: p.slot, x: p.x, y: p.y, vx: Math.cos(aim + k * 0.22) * 480, vy: Math.sin(aim + k * 0.22) * 480, radius: 13, damage: Math.round(mDmg * 0.78), life: 1.4, color: '#94a3b8', accent: '#ef4444', knockback: 260, bounces: 0, pierce: 1, aoeRadius: 0, chillDuration: 0, crit: false, hitIds: new Set(), weaponId: 'piston_crusher' });
           }
         } else if (p.morphBossId === 'prism_sovereign') {
-          p.morphLaserAngle = aim - 0.5;
-          p.morphLaserTimer = 0.9;
+          // Sweeping prism beam + kaleido bouncing diamond shards
+          p.morphLaserAngle = aim - 0.55;
+          p.morphLaserTimer = 0.95;
           for (let k = 0; k < 10; k++) {
             const a = (Math.PI * 2 * k) / 10 + idx * 0.3;
-            this.projectiles.push({ fromPlayer: true, ownerSlot: p.slot, x: p.x, y: p.y, vx: Math.cos(a) * 480, vy: Math.sin(a) * 480, radius: 9, damage: Math.round(mDmg * 0.65), life: 1.5, color: '#7dd3fc', accent: '#ffffff', knockback: 120, bounces: 1, pierce: 1, aoeRadius: 0, chillDuration: 0, crit: false, hitIds: new Set() });
+            this.projectiles.push({ fromPlayer: true, ownerSlot: p.slot, x: p.x, y: p.y, vx: Math.cos(a) * 510, vy: Math.sin(a) * 510, radius: 9, damage: Math.round(mDmg * 0.7), life: 1.6, color: '#7dd3fc', accent: '#ffffff', knockback: 120, bounces: 2, pierce: 1, aoeRadius: 0, chillDuration: 0, crit: false, hitIds: new Set(), weaponId: 'prism_beam' });
           }
           soundEngine.playZap();
         } else if (p.morphBossId === 'king_blobfish') {
-          this.spawnRing(p.x, p.y, 195, '#ff7eb6');
-          for (let k = 0; k < 9; k++) {
-            const a = (Math.PI * 2 * k) / 9;
-            this.projectiles.push({ fromPlayer: true, ownerSlot: p.slot, x: p.x, y: p.y, vx: Math.cos(a) * 390, vy: Math.sin(a) * 390, radius: 12, damage: Math.round(mDmg * 0.7), life: 1.5, color: '#ff7eb6', accent: '#ffe3f1', knockback: 160, bounces: 0, pierce: 1, aoeRadius: 48, chillDuration: 1.2, crit: false, hitIds: new Set() });
+          // Belly slam + slowing slime bubble ring
+          this.spawnRing(p.x, p.y, 215, '#ff7eb6');
+          for (let k = 0; k < 10; k++) {
+            const a = (Math.PI * 2 * k) / 10;
+            this.projectiles.push({ fromPlayer: true, ownerSlot: p.slot, x: p.x, y: p.y, vx: Math.cos(a) * 400, vy: Math.sin(a) * 400, radius: 13, damage: Math.round(mDmg * 0.72), life: 1.6, color: '#ff7eb6', accent: '#ffe3f1', knockback: 170, bounces: 0, pierce: 1, aoeRadius: 52, chillDuration: 1.4, crit: false, hitIds: new Set(), weaponId: 'water_balloon' });
           }
+        } else if (p.morphBossId === 'melon_monarch') {
+          // Royal Seed Curtain + Rind Ricochet
+          for (let k = -4; k <= 4; k++) {
+            const a = aim + k * 0.14;
+            this.projectiles.push({ fromPlayer: true, ownerSlot: p.slot, x: p.x, y: p.y, vx: Math.cos(a) * 540, vy: Math.sin(a) * 540, radius: 8, damage: Math.round(mDmg * 0.68), life: 1.6, color: '#7ce85b', accent: '#fde047', knockback: 140, bounces: 2, pierce: 1, aoeRadius: 0, chillDuration: 0, crit: false, hitIds: new Set(), weaponId: 'seed_rifle' });
+          }
+          soundEngine.playShoot(true);
+        } else if (p.morphBossId === 'bramble_king') {
+          // Thorn Lash burst + Splinter Boomerangs
+          this.spawnRing(p.x, p.y, 190, '#4ade80');
+          for (let k = 0; k < 8; k++) {
+            const a = (Math.PI * 2 * k) / 8 + idx * 0.2;
+            this.projectiles.push({ fromPlayer: true, ownerSlot: p.slot, x: p.x, y: p.y, vx: Math.cos(a) * 490, vy: Math.sin(a) * 490, radius: 10, damage: Math.round(mDmg * 0.75), life: 1.5, color: '#4ade80', accent: '#f59e0b', knockback: 160, bounces: 0, pierce: 2, aoeRadius: 0, chillDuration: 0, boomerang: true, crit: false, hitIds: new Set(), weaponId: 'sawblade_yoyo' });
+          }
+          soundEngine.playMelee();
+        } else if (p.morphBossId === 'cinder_sovereign') {
+          // Magma Wave + Roaring Fire Ring (inflicts burn!)
+          this.spawnRing(p.x, p.y, 210, '#fb923c');
+          for (let k = 0; k < 12; k++) {
+            const a = (Math.PI * 2 * k) / 12 + idx * 0.25;
+            this.projectiles.push({ fromPlayer: true, ownerSlot: p.slot, x: p.x, y: p.y, vx: Math.cos(a) * 430, vy: Math.sin(a) * 430, radius: 13, damage: Math.round(mDmg * 0.65), life: 1.35, color: '#ff5229', accent: '#fde047', knockback: 120, bounces: 0, pierce: 1, aoeRadius: 42, chillDuration: 0, burnDuration: 4.5, burnDps: Math.round(mDmg * 0.4), isFireFlame: true, crit: false, hitIds: new Set(), weaponId: 'dragon_pepper' });
+          }
+          soundEngine.playBurnCrackle(true);
+        } else if (p.morphBossId === 'storm_conductor') {
+          // Chain Arc Overload + lightning laser sweep
+          p.morphLaserAngle = aim - 0.6;
+          p.morphLaserTimer = 0.75;
+          for (let k = 0; k < 6; k++) {
+            const a = aim + (k - 2.5) * 0.24;
+            this.projectiles.push({ fromPlayer: true, ownerSlot: p.slot, x: p.x, y: p.y, vx: Math.cos(a) * 600, vy: Math.sin(a) * 600, radius: 9, damage: Math.round(mDmg * 0.7), life: 1.3, color: '#facc15', accent: '#38bdf8', knockback: 130, bounces: 0, pierce: 1, aoeRadius: 0, chillDuration: 0, chainArcs: 3, crit: false, hitIds: new Set(), weaponId: 'arc_coil' });
+          }
+          soundEngine.playZap();
+        } else if (p.morphBossId === 'eclipse_warden') {
+          // Crescent Mirror Fan + Frost-Shadow Orbs
+          for (let k = -3; k <= 3; k++) {
+            const a = aim + k * 0.19;
+            this.projectiles.push({ fromPlayer: true, ownerSlot: p.slot, x: p.x, y: p.y, vx: Math.cos(a) * 470, vy: Math.sin(a) * 470, radius: 11, damage: Math.round(mDmg * 0.78), life: 1.7, color: '#38bdf8', accent: '#0f172a', knockback: 140, bounces: 1, pierce: 2, aoeRadius: 0, chillDuration: 1.8, crit: false, hitIds: new Set(), weaponId: 'frost_wand' });
+          }
+          soundEngine.playZap();
+        } else if (p.morphBossId === 'abyssal_apex') {
+          // Singularity Star Wheel + Void Laser Sweep
+          p.morphLaserAngle = aim - 0.7;
+          p.morphLaserTimer = 0.9;
+          for (let k = 0; k < 14; k++) {
+            const a = (Math.PI * 2 * k) / 14 + idx * 0.35;
+            this.projectiles.push({ fromPlayer: true, ownerSlot: p.slot, x: p.x, y: p.y, vx: Math.cos(a) * 490, vy: Math.sin(a) * 490, radius: 10, damage: Math.round(mDmg * 0.68), life: 1.6, color: '#c084fc', accent: '#ff6495', knockback: 150, bounces: 1, pierce: 2, aoeRadius: 0, chillDuration: 0, homing: k % 3 === 0, crit: false, hitIds: new Set(), weaponId: 'runic_orbiter' });
+          }
+          soundEngine.playZap();
         } else {
-          // Danger 0-5 Sovereign Bosses: sweeping laser on alternate beats + radial volley!
-          if (idx % 2 === 0) {
-            p.morphLaserAngle = aim - 0.55;
-            p.morphLaserTimer = 0.85;
-            soundEngine.playZap();
+          // CHRONO-RIND SOVEREIGN: Time-Echo Ring + Golden Clockwork Cross-Barrage + Gravity Collapse!
+          this.spawnRing(p.x, p.y, 280, '#ffd166');
+          p.morphLaserAngle = aim - 0.8;
+          p.morphLaserTimer = 1.0;
+          for (const e of this.enemies) {
+            const d = Math.hypot(e.x - p.x, e.y - p.y);
+            if (d <= 280 + e.radius) {
+              const pullA = Math.atan2(p.y - e.y, p.x - e.x);
+              e.x += Math.cos(pullA) * 35;
+              e.y += Math.sin(pullA) * 35;
+              this.damageEnemy(e, Math.round(mDmg * 0.9), false, pullA, 120, p.slot, 1.5, false);
+            }
           }
-          const count = 12;
-          for (let k = 0; k < count; k++) {
-            const a = (Math.PI * 2 * k) / count + idx * 0.25;
-            this.projectiles.push({ fromPlayer: true, ownerSlot: p.slot, x: p.x, y: p.y, vx: Math.cos(a) * 450, vy: Math.sin(a) * 450, radius: 10, damage: Math.round(mDmg * 0.65), life: 1.6, color: arch.accentColor, accent: '#ffffff', knockback: 140, bounces: 1, pierce: 1, aoeRadius: 0, chillDuration: 0, crit: false, hitIds: new Set() });
+          for (let k = 0; k < 16; k++) {
+            const a = (Math.PI * 2 * k) / 16 + idx * 0.2;
+            this.projectiles.push({ fromPlayer: true, ownerSlot: p.slot, x: p.x, y: p.y, vx: Math.cos(a) * 530, vy: Math.sin(a) * 530, radius: 10, damage: Math.round(mDmg * 0.72), life: 1.7, color: '#ffd166', accent: '#e11d48', knockback: 180, bounces: 1, pierce: 2, aoeRadius: 36, chillDuration: 0.8, crit: true, hitIds: new Set(), weaponId: 'prism_beam' });
           }
+          soundEngine.playBossSpawn();
         }
       }
       // Contact stomp aura while giant
@@ -3620,7 +4477,20 @@ export class MelonCatEngine {
       const wy = p.y + Math.sin(orbitAng) * orbitR;
 
       if (w.recoil > 0) w.recoil = Math.max(0, w.recoil - dt * 16);
-      if (w.swingProgress > 0) w.swingProgress = Math.max(0, w.swingProgress - dt * 5.2);
+      if (w.swingProgress > 0) {
+        const isHeavySwing =
+          def.id === 'watermelon_hammer' ||
+          def.id === 'seismic_fault_hammer' ||
+          def.id === 'anchor_flail' ||
+          def.id === 'void_scythe';
+        const isFastSwing =
+          def.id === 'metronome_rapier' ||
+          def.id === 'eclipse_dagger' ||
+          def.id === 'folded_katana' ||
+          def.id === 'magma_bore_drill';
+        const decayRate = isHeavySwing ? 3.1 : isFastSwing ? 4.4 : 3.7;
+        w.swingProgress = Math.max(0, w.swingProgress - dt * decayRate);
+      }
 
       // Engineering summon weapons usually just orbit, EXCEPT Turret Wrench also swings melee around the player!
       if (def.summonKind && def.id !== 'turret_wrench') {
@@ -3658,12 +4528,15 @@ export class MelonCatEngine {
               x: p.x,
               y: p.y,
               angle: w.angle,
-              arcWidth: 2.1,
+              arcWidth: 2.15,
               range: meleeRange,
               color: def.color,
               accent: def.accent,
-              life: 0.2,
-              maxLife: 0.2,
+              life: 0.28,
+              maxLife: 0.28,
+              weaponId: 'turret_wrench',
+              tier: w.tier,
+              swingDir: w.swingDir,
             });
             if (this.lobby.mode === 'vs') {
               for (const opp of this.players) {
@@ -3691,7 +4564,7 @@ export class MelonCatEngine {
         continue;
       }
 
-      let nearest: { x: number; y: number; radius: number; enemy?: Enemy; player?: PlayerState } | null = null;
+      let nearest: { x: number; y: number; radius: number; enemy?: Enemy; player?: PlayerState; illusionIdx?: number } | null = null;
       let nearestD2 = (eff.aoeRadius > 0 || def.kind === 'ranged' ? def.range : def.range * p.bodyScale + 24) ** 2;
       if (this.lobby.mode === 'vs') {
         for (const opp of this.players) {
@@ -3700,6 +4573,17 @@ export class MelonCatEngine {
           if (d2 < nearestD2) {
             nearestD2 = d2;
             nearest = { x: opp.x, y: opp.y, radius: opp.radius, player: opp };
+          }
+        }
+        // VS Mode: target rival Phantasm clones too!
+        for (let ii = 0; ii < this.illusions.length; ii++) {
+          const il = this.illusions[ii];
+          const ilTeam = il.vsTeam ?? this.players[il.ownerSlot]?.vsTeam ?? -1;
+          if (ilTeam === p.vsTeam) continue;
+          const d2 = distSq(wx, wy, il.x, il.y);
+          if (d2 < nearestD2) {
+            nearestD2 = d2;
+            nearest = { x: il.x, y: il.y, radius: il.radius, illusionIdx: ii };
           }
         }
       } else {
@@ -3711,17 +4595,36 @@ export class MelonCatEngine {
           }
         }
       }
+      // Brewster Healing Potion prioritizes hurt teammates (< 85% HP) so barely-scratched allies don't stop attacks on foes!
+      if (def.id === 'healing_potion') {
+        let lowestAlly: PlayerState | null = null;
+        let lowestRatio = 0.85;
+        for (const a of this.players) {
+          if (!a.alive || a.slot === p.slot) continue;
+          if (this.lobby.mode === 'vs' && a.vsTeam !== p.vsTeam) continue;
+          if (distSq(wx, wy, a.x, a.y) > def.range * def.range) continue;
+          const ratio = a.hp / Math.max(1, a.stats.maxHp);
+          if (ratio < lowestRatio) {
+            lowestRatio = ratio;
+            lowestAlly = a;
+          }
+        }
+        if (lowestAlly) {
+          nearest = { x: lowestAlly.x, y: lowestAlly.y, radius: lowestAlly.radius };
+        }
+      }
 
       if (nearest) w.angle = Math.atan2(nearest.y - wy, nearest.x - wx);
       else w.angle = p.facing >= 0 ? 0 : Math.PI;
 
-      w.cooldownTimer -= dt * surgeMult;
+      // Healing Potion ignores surgeMult so cooldown is STRICTLY fixed at 1.5s!
+      w.cooldownTimer -= def.fixedCooldown ? dt : dt * surgeMult;
       if (nearest && w.cooldownTimer <= 0) {
         w.cooldownTimer = eff.cooldown;
         w.shotCounter += 1;
         this.fireWeapon(p, w, def, wx, wy, nearest, eff);
 
-        if (charDef.doubleBurstEvery && w.shotCounter % charDef.doubleBurstEvery === 0) {
+        if (!def.fixedCooldown && charDef.doubleBurstEvery && w.shotCounter % charDef.doubleBurstEvery === 0) {
           this.fireWeapon(p, w, def, wx, wy, nearest, eff);
         }
       }
@@ -3744,14 +4647,224 @@ export class MelonCatEngine {
     const knockback = Math.round(def.knockback * (1 + p.stats.knockbackPct / 100));
     const angle = Math.atan2(target.y - wy, target.x - wx);
 
+    // CAN OF GASOLINE (Fuel Technician): Alternates detailed animated Pour -> Melee Gas-Can Smack!
+    if (def.isFuelPour) {
+      if (!p.gasPourCycle) p.gasPourCycle = {};
+      const shouldPour = !p.gasPourCycle[w.uid];
+      p.gasPourCycle[w.uid] = shouldPour;
+      const fuelDur = 4.5 + w.tier * 1.5;
+      if (shouldPour) {
+        w.recoil = 6;
+        w.swingProgress = 0.6;
+        soundEngine.playGasPour();
+        // Arcing gasoline droplets stream coating enemies, bosses, and VS rivals
+        for (let k = 0; k < 7; k++) {
+          const t = (k + 1) / 7;
+          const spr = (Math.random() - 0.5) * 0.24;
+          const a = angle + spr;
+          const spd = 290 + k * 28;
+          this.projectiles.push({
+            fromPlayer: true,
+            ownerSlot: p.slot,
+            x: wx + Math.cos(angle) * 18,
+            y: wy + Math.sin(angle) * 18,
+            vx: Math.cos(a) * spd,
+            vy: Math.sin(a) * spd,
+            radius: 10 + t * 4,
+            damage: 0,
+            life: 0.52,
+            color: '#2b1e12',
+            accent: '#fbbf24',
+            knockback: 25,
+            bounces: 0,
+            pierce: 3,
+            aoeRadius: 34,
+            chillDuration: 0,
+            isFuelPour: true,
+            crit: false,
+            hitIds: new Set(),
+            weaponId: def.id,
+          });
+        }
+        // Leave a glistening fuel slick puddle
+        this.pools.push({
+          fromPlayer: true,
+          ownerSlot: p.slot,
+          x: wx + Math.cos(angle) * 78,
+          y: wy + Math.sin(angle) * 78,
+          radius: 44,
+          dps: 0,
+          life: 4.5,
+          maxLife: 4.5,
+          tickTimer: 0.2,
+          color: '#261a10',
+          isFuelPool: true,
+        });
+        if (this.lobby.mode === 'vs') {
+          for (const opp of this.players) {
+            if (!opp.alive || opp.vsTeam === p.vsTeam) continue;
+            if (Math.hypot(opp.x - wx, opp.y - wy) <= def.range + opp.radius + 18) {
+              this.applyFuelToPlayer(opp, fuelDur, p.slot);
+            }
+          }
+        } else {
+          for (const e of this.enemies) {
+            if (Math.hypot(e.x - wx, e.y - wy) <= def.range + e.radius + 18) {
+              let diff = Math.atan2(e.y - wy, e.x - wx) - angle;
+              while (diff > Math.PI) diff -= Math.PI * 2;
+              while (diff < -Math.PI) diff += Math.PI * 2;
+              if (Math.abs(diff) <= 0.72) this.applyFuelToEnemy(e, fuelDur, p.slot);
+            }
+          }
+        }
+        this.spawnText(wx + Math.cos(angle) * 44, wy + Math.sin(angle) * 44 - 16, 'POUR!', '#fbbf24', 11);
+        return;
+      }
+      // Else fall through to standard heavy melee gas-can smack!
+    }
+
+    // FLAMETHROWER (Forest Burner): light direct dmg + roaring tier-evolving AoE fire stream inflicting 7.5s burn!
+    if (def.id === 'flamethrower') {
+      w.recoil = 3 + w.tier * 0.6;
+      soundEngine.playBurnCrackle(w.tier >= 4);
+      const burnDps = Math.round(((def.burnDps ?? 14) + p.stats.elementalDmg * 1.1) * (1 + (w.tier - 1) * 0.45) * (1 + p.stats.damagePct / 100) * GLOBAL_PLAYER_DMG_MULT);
+      const directDmg = Math.max(1, eff.dmg);
+      const count = w.tier >= 3 ? 3 : 2;
+      const spread = 0.26 + (w.tier - 1) * 0.04;
+      const baseColor = w.tier === 4 ? '#c026d3' : w.tier === 3 ? '#0ea5e9' : w.tier === 2 ? '#f59e0b' : '#ff5229';
+      const accentColor = w.tier === 4 ? '#fef9c3' : w.tier === 3 ? '#e0f2fe' : '#fde047';
+      for (let k = 0; k < count; k++) {
+        const a = angle + (Math.random() - 0.5) * spread;
+        const spd = 390 + (w.tier - 1) * 28 + Math.random() * 90;
+        this.projectiles.push({
+          fromPlayer: true,
+          ownerSlot: p.slot,
+          x: wx + Math.cos(angle) * 22,
+          y: wy + Math.sin(angle) * 22,
+          vx: Math.cos(a) * spd,
+          vy: Math.sin(a) * spd,
+          radius: 13 + (w.tier - 1) * 3.5 + Math.random() * 5.5,
+          damage: directDmg,
+          life: 0.54 + (w.tier - 1) * 0.05 + Math.random() * 0.14,
+          color: baseColor,
+          accent: accentColor,
+          knockback: 18 + (w.tier - 1) * 4,
+          bounces: 0,
+          pierce: 4 + (w.tier - 1),
+          aoeRadius: eff.aoeRadius || 68,
+          chillDuration: 0,
+          burnDuration: def.burnDuration ?? 7.5,
+          burnDps,
+          isFireFlame: true,
+          crit: false,
+          hitIds: new Set(),
+          weaponId: def.id,
+          weaponTier: w.tier,
+        });
+      }
+      return;
+    }
+
+    // BREWSTER 4 POTIONS (Healing Potion, Acid Flask, Frost Vial, Volatile Brew)
+    if (def.isPotion) {
+      w.recoil = 7;
+      const pKind =
+        def.id === 'healing_potion'
+          ? 'heal'
+          : def.id === 'acid_flask'
+            ? 'acid'
+            : def.id === 'frost_vial'
+              ? 'frost'
+              : 'volatile';
+      soundEngine.playPotionSplash(pKind);
+      const speed = def.projectileSpeed ?? 520;
+      const mode = (w.shotCounter - 1) % 3; // Volatile Brew cycles Blast / Spark / Confuse
+      if (def.id === 'frost_vial') {
+        this.projectiles.push({
+          fromPlayer: true,
+          ownerSlot: p.slot,
+          x: wx + Math.cos(angle) * 16,
+          y: wy + Math.sin(angle) * 16,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          radius: 12,
+          damage: baseDmg,
+          life: 1.8,
+          spin: 0.25,
+          color: def.color,
+          accent: def.accent,
+          knockback,
+          bounces: eff.bounces,
+          pierce: 0,
+          aoeRadius: 46,
+          chillDuration: def.chillDuration ?? 3.2,
+          isPotion: true,
+          weaponTier: w.tier,
+          crit: isCrit,
+          hitIds: new Set(),
+          weaponId: def.id,
+        });
+      } else {
+        this.projectiles.push({
+          fromPlayer: true,
+          ownerSlot: p.slot,
+          x: wx,
+          y: wy,
+          vx: 0,
+          vy: 0,
+          radius: 12,
+          damage: baseDmg,
+          life: 1.2,
+          spin: 0.25,
+          color: def.color,
+          accent: def.accent,
+          knockback,
+          bounces: 0,
+          pierce: 0,
+          aoeRadius: eff.aoeRadius || 78,
+          chillDuration: 0,
+          burnDuration: def.id === 'volatile_brew' && mode === 0 ? def.burnDuration : undefined,
+          burnDps: def.id === 'volatile_brew' && mode === 0 ? Math.round((def.burnDps ?? 11) * (1 + (w.tier - 1) * 0.45) * GLOBAL_PLAYER_DMG_MULT) : undefined,
+          isPotion: true,
+          weaponTier: w.tier,
+          brewMode: mode,
+          crit: isCrit,
+          hitIds: new Set(),
+          weaponId: def.id,
+          startX: wx,
+          startY: wy,
+          targetX: target.x,
+          targetY: target.y,
+          flightTime: 0.48,
+          elapsed: 0,
+        });
+      }
+      return;
+    }
+
     // Eclipse Dagger: shadow blink strike!
     if (def.blinkStrike) {
       w.recoil = 9;
       w.swingProgress = 1;
+      w.swingDir *= -1;
       const dist = Math.hypot(target.x - wx, target.y - wy);
       const ex = wx + Math.cos(angle) * Math.min(dist, def.range);
       const ey = wy + Math.sin(angle) * Math.min(dist, def.range);
-      this.beams.push({ x1: wx, y1: wy, x2: ex, y2: ey, color: '#a860ff', accent: '#ffb5e8', width: 7, life: 0.16, maxLife: 0.16 });
+      this.beams.push({ x1: wx, y1: wy, x2: ex, y2: ey, color: '#a860ff', accent: '#ffb5e8', width: 9, life: 0.2, maxLife: 0.2 });
+      this.slashes.push({
+        x: ex,
+        y: ey,
+        angle,
+        arcWidth: 1.5,
+        range: 64 * p.bodyScale + w.tier * 6,
+        color: def.color,
+        accent: def.accent,
+        life: 0.26,
+        maxLife: 0.26,
+        weaponId: 'eclipse_dagger',
+        tier: w.tier,
+        swingDir: w.swingDir,
+      });
       if (target.player) {
         this.damageOpponentPlayer(p, target.player, baseDmg, wx, wy, p.stats.confusion);
       } else if (target.enemy) {
@@ -3808,6 +4921,12 @@ export class MelonCatEngine {
       w.swingDir *= -1;
       soundEngine.playMelee();
       const meleeRange = def.range * p.bodyScale;
+      const slashDur =
+        def.id === 'watermelon_hammer' || def.id === 'seismic_fault_hammer' || def.id === 'anchor_flail'
+          ? 0.34
+          : def.id === 'void_scythe' || def.id === 'kabuto_fan' || def.id === 'thorny_vine' || def.id === 'piston_crusher' || def.id === 'mic_stand_scythe'
+          ? 0.3
+          : 0.25;
       this.slashes.push({
         x: wx,
         y: wy,
@@ -3816,18 +4935,23 @@ export class MelonCatEngine {
         range: meleeRange,
         color: def.color,
         accent: def.accent,
-        life: 0.2,
-        maxLife: 0.2,
+        life: slashDur,
+        maxLife: slashDur,
+        weaponId: def.id,
+        tier: w.tier,
+        swingDir: w.swingDir,
       });
       if (this.lobby.mode === 'vs') {
         for (const opp of this.players) {
           if (!opp.alive || opp.vsTeam === p.vsTeam) continue;
           if (Math.hypot(opp.x - wx, opp.y - wy) <= meleeRange + opp.radius) {
             this.damageOpponentPlayer(p, opp, baseDmg, wx, wy, p.stats.confusion);
+            this.applySignatureMeleeHitVs(p, opp, def, wx, wy, baseDmg);
           }
         }
       } else {
-        for (const e of this.enemies) {
+        for (const e of [...this.enemies]) {
+          if (e.hp <= 0) continue;
           const d = Math.hypot(e.x - wx, e.y - wy);
           if (d <= meleeRange + e.radius) {
             let diff = Math.atan2(e.y - wy, e.x - wx) - angle;
@@ -3835,8 +4959,62 @@ export class MelonCatEngine {
             while (diff < -Math.PI) diff += Math.PI * 2;
             if (Math.abs(diff) <= eff.arcWidth * 0.56) {
               this.damageEnemy(e, baseDmg, isCrit, angle, knockback, p.slot, def.chillDuration ?? 0, false);
+              this.applySignatureMeleeHitEnemy(p, e, def, baseDmg);
             }
           }
+        }
+      }
+      // Kabuto Fan: deflects nearby enemy bullets!
+      if (def.id === 'kabuto_fan') {
+        soundEngine.playSignatureAbility('paper');
+        for (const pr of this.projectiles) {
+          if (!pr.fromPlayer && Math.hypot(pr.x - wx, pr.y - wy) <= meleeRange + 36) {
+            pr.fromPlayer = true;
+            pr.ownerSlot = p.slot;
+            pr.vx = -pr.vx * 1.25;
+            pr.vy = -pr.vy * 1.25;
+            pr.color = '#fb7185';
+            pr.accent = '#fef08a';
+            pr.damage = Math.max(12, Math.round(baseDmg * 0.85));
+            this.spawnRing(pr.x, pr.y, 18, '#fda4af');
+          }
+        }
+      }
+      // Metronome Rapier: every 4th beat fires a golden crescendo wave & boosts ally speed!
+      if (def.id === 'metronome_rapier' && w.shotCounter % 4 === 0) {
+        soundEngine.playSignatureAbility('symphony');
+        this.spawnRing(p.x, p.y, 92, '#fbbf24');
+        this.projectiles.push({
+          fromPlayer: true, ownerSlot: p.slot, x: wx, y: wy,
+          vx: Math.cos(angle) * 560, vy: Math.sin(angle) * 560,
+          radius: 14, damage: Math.round(baseDmg * 1.35), life: 0.9, spin: 0,
+          color: '#fbbf24', accent: '#ffffff', knockback: 220, bounces: 0, pierce: 6,
+          aoeRadius: 32, chillDuration: 0, crit: true, hitIds: new Set(), weaponId: 'bass_trombone',
+        });
+        for (const ally of this.players) {
+          if (ally.alive && (this.lobby.mode !== 'vs' || ally.vsTeam === p.vsTeam) && Math.hypot(ally.x - p.x, ally.y - p.y) <= 180) {
+            ally.dashSurgeTimer = Math.max(ally.dashSurgeTimer, 1.8);
+          }
+        }
+      }
+      // Seismic Fault Hammer: shoots 3 jagged splitting lava fissures across the floor!
+      if (def.id === 'seismic_fault_hammer') {
+        soundEngine.playSignatureAbility('erupt');
+        for (const spreadA of [-0.32, 0, 0.32]) {
+          const fa = angle + spreadA;
+          this.fissures.push({
+            ownerSlot: p.slot,
+            x: wx + Math.cos(fa) * 30,
+            y: wy + Math.sin(fa) * 30,
+            vx: Math.cos(fa) * 290,
+            vy: Math.sin(fa) * 290,
+            life: 1.05,
+            maxLife: 1.05,
+            radius: 26,
+            damage: Math.max(10, Math.round(baseDmg * 0.72)),
+            trail: [{ x: wx, y: wy }],
+            tickTimer: 0.08,
+          });
         }
       }
       if (eff.shockwaveRadius > 0) {
@@ -3873,15 +5051,19 @@ export class MelonCatEngine {
           knockback: Math.round(knockback * 0.6),
           critMult,
           timer: 0.28,
+          swingDir: -w.swingDir,
+          tier: w.tier,
         });
       }
       return;
     }
 
-    // Seed Mortar / Magma Ring lobbed projectile
-    if (def.id === 'seed_mortar' || def.id === 'magma_ring') {
+    // Lobbed mortars & signature lobbed weapons (Seed Mortar, Magma Ring, Pipe Organ, Baguette Mortar, Broadside Cannon, Kraken Bell)
+    if (def.id === 'seed_mortar' || def.id === 'magma_ring' || def.id === 'grand_pipe_organ' || def.id === 'baguette_mortar' || def.id === 'broadside_cannon' || def.id === 'kraken_bell') {
       w.recoil = 8;
-      soundEngine.playShoot(true);
+      if (def.id === 'grand_pipe_organ') soundEngine.playSignatureAbility('symphony');
+      else if (def.id === 'broadside_cannon') soundEngine.playSignatureAbility('cannon');
+      else soundEngine.playShoot(true);
       this.projectiles.push({
         fromPlayer: true,
         ownerSlot: p.slot,
@@ -3958,6 +5140,7 @@ export class MelonCatEngine {
         crit: isCrit,
         hitIds: new Set(),
         weaponId: def.id,
+        isFireFlame: Boolean(def.isFireWeapon),
         cardSuit: def.id === 'deck_of_cards' ? (w.shotCounter + k) % 4 : undefined,
       });
     }
@@ -4016,6 +5199,16 @@ export class MelonCatEngine {
           if (d2 < bestD2) {
             bestD2 = d2;
             nearest = { x: opp.x, y: opp.y, player: opp };
+          }
+        }
+        // Summons & turrets also attack rival Phantasm clones in VS mode!
+        for (const il of this.illusions) {
+          const ilTeam = il.vsTeam ?? this.players[il.ownerSlot]?.vsTeam ?? -1;
+          if (ilTeam === owner.vsTeam) continue;
+          const d2 = distSq(s.x, s.y, il.x, il.y);
+          if (d2 < bestD2) {
+            bestD2 = d2;
+            nearest = { x: il.x, y: il.y };
           }
         }
       } else {
@@ -4249,23 +5442,57 @@ export class MelonCatEngine {
         this.pools.splice(i, 1);
         continue;
       }
-      if (pool.tickTimer <= 0 && pool.dps > 0) {
+      if (pool.tickTimer <= 0 && (pool.dps > 0 || pool.isFuelPool)) {
         pool.tickTimer = 0.35;
         if (pool.fromPlayer) {
+          const owner = pool.ownerSlot >= 0 ? this.players[pool.ownerSlot] : null;
+          // Support: Acid pools neutralize burn/fuel on allies & grant brief +40% attack speed surge!
+          if (pool.isAcidPool) {
+            for (const ally of this.players) {
+              if (!ally.alive) continue;
+              if (this.lobby.mode === 'vs' && owner && ally.vsTeam !== owner.vsTeam) continue;
+              if (Math.hypot(ally.x - pool.x, ally.y - pool.y) <= pool.radius + ally.radius * 0.7) {
+                const hadStatus = (ally.burnTimer ?? 0) > 0 || (ally.fueledTimer ?? 0) > 0;
+                ally.burnTimer = 0;
+                ally.burnIsDouble = false;
+                ally.fueledTimer = 0;
+                ally.dashSurgeTimer = Math.max(ally.dashSurgeTimer, 1.4);
+                if (hadStatus) this.spawnText(ally.x, ally.y - ally.radius - 10, 'CLEANSE!', '#a3e635', 11);
+              }
+            }
+          }
           if (this.lobby.mode === 'vs') {
-            const owner = pool.ownerSlot >= 0 ? this.players[pool.ownerSlot] : null;
             if (owner) {
               for (const opp of this.players) {
                 if (!opp.alive || opp.vsTeam === owner.vsTeam) continue;
                 if (Math.hypot(opp.x - pool.x, opp.y - pool.y) <= pool.radius + opp.radius * 0.7) {
-                  this.damageOpponentPlayer(owner, opp, Math.max(2, Math.round(pool.dps * 0.35)), pool.x, pool.y, 0);
+                  if (pool.isFuelPool) {
+                    this.applyFuelToPlayer(opp, 6.0, owner.slot);
+                  } else {
+                    this.damageOpponentPlayer(owner, opp, Math.max(2, Math.round(pool.dps * 0.35)), pool.x, pool.y, 0);
+                  }
+                }
+              }
+              for (let ii = this.illusions.length - 1; ii >= 0; ii--) {
+                const il = this.illusions[ii];
+                const ilTeam = il.vsTeam ?? this.players[il.ownerSlot]?.vsTeam ?? -1;
+                if (ilTeam === owner.vsTeam) continue;
+                if (Math.hypot(il.x - pool.x, il.y - pool.y) <= pool.radius + il.radius) {
+                  il.hp -= Math.max(2, Math.round(pool.dps * 0.35));
+                  if (il.hp <= 0) this.illusions.splice(ii, 1);
                 }
               }
             }
           } else {
-            for (const e of this.enemies) {
+            for (const e of [...this.enemies]) {
+              if (e.hp <= 0) continue;
               if (Math.hypot(e.x - pool.x, e.y - pool.y) <= pool.radius + e.radius) {
-                this.damageEnemy(e, Math.max(1, Math.round(pool.dps * 0.35)), false, 0, 10, pool.ownerSlot === -1 ? 0 : pool.ownerSlot, 0, false);
+                if (pool.isFuelPool) {
+                  this.applyFuelToEnemy(e, 6.0, pool.ownerSlot === -1 ? 0 : pool.ownerSlot);
+                } else {
+                  if (pool.isAcidPool) e.armorShred = Math.min(0.45, (e.armorShred ?? 0) + 0.08);
+                  this.damageEnemy(e, Math.max(1, Math.round(pool.dps * 0.35)), false, 0, 10, pool.ownerSlot === -1 ? 0 : pool.ownerSlot, 0, false);
+                }
               }
             }
           }
@@ -4300,8 +5527,12 @@ export class MelonCatEngine {
           range: ds.range,
           color: '#b366ff',
           accent: '#ffb5e8',
-          life: 0.22,
-          maxLife: 0.22,
+          life: 0.3,
+          maxLife: 0.3,
+          weaponId: 'void_scythe',
+          tier: ds.tier ?? 1,
+          swingDir: ds.swingDir ?? -1,
+          isEcho: true,
         });
         for (const e of this.enemies) {
           if (Math.hypot(e.x - ds.x, e.y - ds.y) <= ds.range + e.radius) {
@@ -4689,11 +5920,11 @@ export class MelonCatEngine {
     }
     const arch = BOSS_ARCHETYPE_MAP[archId];
     const bossName = arch.name;
-    // +25% additional HP for every player currently in the game!
+    // +25% additional HP per player AND 1.5x global boss HP + 1.5x boss movement speed!
     const playerHpScale = 1 + 0.25 * Math.max(1, this.players.length);
-    const bossHp = Math.round(this.getRegularEnemyBaseHp() * arch.hpMult * playerHpScale);
-    // Double (2×) boss damage globally across the entire game!
+    const bossHp = Math.round(this.getRegularEnemyBaseHp() * arch.hpMult * playerHpScale * 1.5);
     const bossDmg = Math.max(10, Math.round((6 + this.wave * 0.55) * dangerDef.enemyDmgMult * 2));
+    const bossSpeed = arch.speed * dangerDef.enemySpeedMult * 1.5;
 
     soundEngine.playBossSpawn();
     this.screenShake = 11;
@@ -4709,7 +5940,7 @@ export class MelonCatEngine {
       radius: arch.radius,
       hp: bossHp,
       maxHp: bossHp,
-      speed: arch.speed * dangerDef.enemySpeedMult,
+      speed: bossSpeed,
       damage: bossDmg,
       seedValue: 55,
       hitFlash: 0,
@@ -4740,7 +5971,7 @@ export class MelonCatEngine {
       bossPhase: 1,
       bossPhaseFlash: 0,
       bossAfterimages: [],
-      bossBaseSpeed: arch.speed * dangerDef.enemySpeedMult,
+      bossBaseSpeed: bossSpeed,
     });
   }
 
@@ -4758,6 +5989,94 @@ export class MelonCatEngine {
     return best;
   }
 
+  // Fuel Technician stacking 1.25x team burning damage aura!
+  private getTeamBurnMult(): number {
+    let mult = 1;
+    for (const pl of this.players) {
+      if (CHARACTER_MAP[pl.characterId]?.isFuelTechnician) {
+        mult *= 1.25;
+      }
+    }
+    return mult;
+  }
+
+  private applyFuelToEnemy(e: Enemy, duration: number, ownerSlot: PlayerSlotIndex | -1) {
+    e.fueledTimer = Math.max(e.fueledTimer ?? 0, duration);
+    e.fueledOwnerSlot = ownerSlot;
+  }
+
+  private applyFuelToPlayer(target: PlayerState, duration: number, ownerSlot: PlayerSlotIndex | -1) {
+    target.fueledTimer = Math.max(target.fueledTimer ?? 0, duration);
+    target.fueledOwnerSlot = ownerSlot;
+  }
+
+  private applyBurnToEnemy(
+    e: Enemy,
+    duration: number,
+    rawDps: number,
+    ownerSlot: PlayerSlotIndex | -1,
+    spreadGen: 0 | 1 = 0
+  ) {
+    const teamMult = this.getTeamBurnMult();
+    const isFueled = (e.fueledTimer ?? 0) > 0;
+    const shouldDouble = isFueled || Boolean(e.burnIsDouble && spreadGen === 0);
+    const finalDur = isFueled ? duration * 2 : duration;
+    const finalDps = Math.max(2, Math.round(rawDps * teamMult * (isFueled ? 2 : 1)));
+    const wasBurning = e.burnTimer > 0;
+    e.burnTimer = Math.max(e.burnTimer, finalDur);
+    e.burnDps = Math.max(e.burnDps, finalDps);
+    e.burnOwnerSlot = ownerSlot;
+    e.burnSpreadGen = spreadGen;
+    if (shouldDouble) e.burnIsDouble = true;
+    if (!wasBurning) {
+      this.save.totalBurnsApplied += 1;
+      soundEngine.playBurnCrackle(isFueled);
+    }
+    if (isFueled) {
+      e.fueledTimer = 0; // Consumed into Double Burning ignition!
+      this.spawnRing(e.x, e.y, e.radius + 46, '#fde047');
+      this.spawnText(e.x, e.y - e.radius - 16, 'DOUBLE BURN!', '#fef08a', 12);
+      // Rapid spread capped to 1 generation so it NEVER chains infinitely!
+      if (spreadGen === 0) {
+        for (const other of this.enemies) {
+          if (other.id !== e.id && other.hp > 0 && Math.hypot(other.x - e.x, other.y - e.y) <= 175 + other.radius) {
+            this.applyBurnToEnemy(other, duration * 1.4, rawDps * 1.25, ownerSlot, 1);
+          }
+        }
+      }
+    }
+  }
+
+  private applyBurnToPlayer(
+    target: PlayerState,
+    duration: number,
+    rawDps: number,
+    ownerSlot: PlayerSlotIndex | -1,
+    spreadGen: 0 | 1 = 0
+  ) {
+    const teamMult = this.getTeamBurnMult();
+    const isFueled = (target.fueledTimer ?? 0) > 0;
+    const finalDur = isFueled ? duration * 2 : duration;
+    const finalDps = Math.max(2, Math.round(rawDps * teamMult * (isFueled ? 2 : 1)));
+    target.burnTimer = Math.max(target.burnTimer ?? 0, finalDur);
+    target.burnDps = Math.max(target.burnDps ?? 0, finalDps);
+    target.burnOwnerSlot = ownerSlot;
+    if (isFueled) {
+      target.burnIsDouble = true;
+      target.fueledTimer = 0;
+      this.spawnRing(target.x, target.y, 70, '#fde047');
+      this.spawnText(target.x, target.y - 36, 'DOUBLE BURN!', '#fef08a', 12);
+      if (spreadGen === 0) {
+        for (const other of this.players) {
+          if (other.slot !== target.slot && other.alive && other.vsTeam === target.vsTeam && Math.hypot(other.x - target.x, other.y - target.y) <= 165) {
+            this.applyBurnToPlayer(other, duration, rawDps, ownerSlot, 1);
+          }
+        }
+      }
+    }
+    soundEngine.playBurnCrackle(isFueled);
+  }
+
   private updateEnemies(dt: number) {
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
@@ -4767,13 +6086,35 @@ export class MelonCatEngine {
       }
       if (e.hitFlash > 0) e.hitFlash -= dt;
       if (e.chillTimer > 0) e.chillTimer -= dt;
+      if ((e.fueledTimer ?? 0) > 0) e.fueledTimer = Math.max(0, (e.fueledTimer ?? 0) - dt);
       if (e.burnTimer > 0) {
         e.burnTimer -= dt;
-        e.hp -= e.burnDps * dt;
-        if (e.hp <= 0) {
-          this.killEnemy(e, e.burnOwnerSlot === -1 ? 0 : e.burnOwnerSlot, false);
-          this.enemies.splice(i, 1);
-          continue;
+        e.burnTickAccum = (e.burnTickAccum ?? 0) + dt;
+        // Discrete 1-second crackling burn ticks (works on bosses too!)
+        if (e.burnTickAccum >= 1.0) {
+          e.burnTickAccum -= 1.0;
+          const bDmg = Math.max(1, Math.round(e.burnDps));
+          e.hp -= bDmg;
+          this.save.totalBurnTicks += 1;
+          soundEngine.playBurnCrackle(Boolean(e.burnIsDouble));
+          this.spawnText(e.x, e.y - e.radius - 8, `${bDmg}`, e.burnIsDouble ? '#fef08a' : '#ff7847', e.burnIsDouble ? 13 : 11);
+          // Rapid Double-Burn spread ONLY from gen-0 (never infinite chain!)
+          if (e.burnIsDouble && e.burnSpreadGen === 0) {
+            for (const other of this.enemies) {
+              if (other.id !== e.id && other.hp > 0 && other.burnTimer <= 0 && Math.hypot(other.x - e.x, other.y - e.y) <= 135 + other.radius) {
+                this.applyBurnToEnemy(other, Math.max(2.5, e.burnTimer * 0.7), e.burnDps * 0.75, e.burnOwnerSlot, 1);
+              }
+            }
+          }
+          if (e.hp <= 0) {
+            this.killEnemy(e, e.burnOwnerSlot === -1 ? 0 : e.burnOwnerSlot, false);
+            this.enemies.splice(i, 1);
+            continue;
+          }
+        }
+        if (e.burnTimer <= 0) {
+          e.burnIsDouble = false;
+          e.burnSpreadGen = 0;
         }
       }
 
@@ -6040,14 +7381,122 @@ export class MelonCatEngine {
         pr.y = pr.startY + (pr.targetY - pr.startY) * t;
         if (t >= 1) {
           this.spawnRing(pr.targetX, pr.targetY, pr.aoeRadius, pr.accent);
-          soundEngine.playShoot(true);
-          for (const e of this.enemies) {
-            if (Math.hypot(e.x - pr.targetX, e.y - pr.targetY) <= pr.aoeRadius + e.radius) {
-              this.damageEnemy(e, pr.damage, pr.crit, Math.atan2(e.y - pr.targetY, e.x - pr.targetX), pr.knockback, pr.ownerSlot === -1 ? 0 : pr.ownerSlot, 0, false);
-              if (pr.burnDuration && pr.burnDps) {
-                e.burnTimer = Math.max(e.burnTimer, pr.burnDuration);
-                e.burnDps = Math.max(e.burnDps, pr.burnDps);
-                e.burnOwnerSlot = pr.ownerSlot;
+          const owner = pr.ownerSlot >= 0 ? this.players[pr.ownerSlot] : null;
+          // Support effects for all lobbed Brewster potions (tag: 'support')
+          if (pr.weaponId === 'healing_potion' && owner) {
+            soundEngine.playPotionSplash('heal');
+            for (const ally of this.players) {
+              if (!ally.alive) continue;
+              if (this.lobby.mode === 'vs' && ally.vsTeam !== owner.vsTeam) continue;
+              if (Math.hypot(ally.x - pr.targetX, ally.y - pr.targetY) <= pr.aoeRadius + ally.radius) {
+                const heal4 = Math.max(1, Math.round(ally.stats.maxHp * 0.04));
+                this.healPlayer(ally, heal4, true);
+              }
+            }
+          } else if (pr.weaponId === 'acid_flask' && owner) {
+            soundEngine.playPotionSplash('acid');
+            for (const ally of this.players) {
+              if (!ally.alive) continue;
+              if (this.lobby.mode === 'vs' && ally.vsTeam !== owner.vsTeam) continue;
+              if (Math.hypot(ally.x - pr.targetX, ally.y - pr.targetY) <= pr.aoeRadius + ally.radius + 18) {
+                const cleansed = (ally.burnTimer ?? 0) > 0 || (ally.fueledTimer ?? 0) > 0;
+                ally.burnTimer = 0;
+                ally.burnIsDouble = false;
+                ally.fueledTimer = 0;
+                ally.dashSurgeTimer = Math.max(ally.dashSurgeTimer, 1.8);
+                this.spawnText(ally.x, ally.y - ally.radius - 10, cleansed ? 'CLEANSED +SPD!' : '+40% SPD!', '#a3e635', 11);
+              }
+            }
+          } else if (pr.weaponId === 'volatile_brew' && owner) {
+            soundEngine.playPotionSplash('volatile');
+            for (const ally of this.players) {
+              if (!ally.alive) continue;
+              if (this.lobby.mode === 'vs' && ally.vsTeam !== owner.vsTeam) continue;
+              if (Math.hypot(ally.x - pr.targetX, ally.y - pr.targetY) <= pr.aoeRadius + ally.radius + 22) {
+                const cleansed = (ally.frozenTimer ?? 0) > 0 || (ally.confusedTimer ?? 0) > 0;
+                ally.frozenTimer = 0;
+                ally.confusedTimer = 0;
+                ally.dashSurgeTimer = Math.max(ally.dashSurgeTimer, 2.4);
+                this.spawnText(ally.x, ally.y - ally.radius - 10, cleansed ? 'HASTE + CLEANSE!' : 'HASTE +40%!', '#fbbf24', 11);
+              }
+            }
+          } else {
+            soundEngine.playShoot(true);
+          }
+
+          if (this.lobby.mode === 'vs' && owner) {
+            // VS Mode: lobbed potions damage rival players & rival Phantasm clones!
+            if (pr.weaponId === 'volatile_brew' && pr.brewMode === 1) {
+              let cx = pr.targetX;
+              let cy = pr.targetY;
+              const zapped = new Set<number>();
+              for (let arc = 0; arc < 3; arc++) {
+                let bestOpp: PlayerState | null = null;
+                let bd2 = 260 * 260;
+                for (const opp of this.players) {
+                  if (!opp.alive || opp.vsTeam === owner.vsTeam || zapped.has(opp.slot)) continue;
+                  const d2 = distSq(cx, cy, opp.x, opp.y);
+                  if (d2 < bd2) {
+                    bd2 = d2;
+                    bestOpp = opp;
+                  }
+                }
+                if (!bestOpp) break;
+                zapped.add(bestOpp.slot);
+                this.beams.push({ x1: cx, y1: cy, x2: bestOpp.x, y2: bestOpp.y, color: '#38bdf8', accent: '#fde047', width: 4, life: 0.18, maxLife: 0.18 });
+                this.damageOpponentPlayer(owner, bestOpp, Math.round(pr.damage * 0.8), cx, cy, owner.stats.confusion);
+                cx = bestOpp.x;
+                cy = bestOpp.y;
+              }
+            }
+            for (const opp of this.players) {
+              if (!opp.alive || opp.vsTeam === owner.vsTeam) continue;
+              if (Math.hypot(opp.x - pr.targetX, opp.y - pr.targetY) <= pr.aoeRadius + opp.radius) {
+                this.damageOpponentPlayer(owner, opp, pr.damage, pr.targetX, pr.targetY, owner.stats.confusion);
+                if (pr.burnDuration && pr.burnDps) {
+                  this.applyBurnToPlayer(opp, pr.burnDuration, pr.burnDps, owner.slot, 0);
+                }
+                if (pr.weaponId === 'volatile_brew' && pr.brewMode === 2) {
+                  opp.confusedTimer = Math.max(opp.confusedTimer ?? 0, 2.4);
+                  opp.confuseStepTimer = 0;
+                  this.spawnText(opp.x, opp.y - opp.radius - 12, 'CONFUSED?', '#c084fc', 13);
+                }
+              }
+            }
+            for (let ii = this.illusions.length - 1; ii >= 0; ii--) {
+              const il = this.illusions[ii];
+              const ilTeam = il.vsTeam ?? this.players[il.ownerSlot]?.vsTeam ?? -1;
+              if (ilTeam === owner.vsTeam) continue;
+              if (Math.hypot(il.x - pr.targetX, il.y - pr.targetY) <= pr.aoeRadius + il.radius) {
+                il.hp -= Math.max(4, pr.damage);
+                this.spawnRing(il.x, il.y, 26, '#9cf2ff');
+                if (il.hp <= 0) this.illusions.splice(ii, 1);
+              }
+            }
+          } else {
+            // Volatile Brew cycles: 0=Blast+Burn, 1=Chain Spark, 2=Confuse Fog
+            if (pr.weaponId === 'volatile_brew' && pr.brewMode === 1 && this.enemies.length > 0) {
+              let first = this.enemies[0];
+              let bestD2 = Infinity;
+              for (const e of this.enemies) {
+                if (e.hp <= 0) continue;
+                const d2 = distSq(pr.targetX, pr.targetY, e.x, e.y);
+                if (d2 < bestD2) { bestD2 = d2; first = e; }
+              }
+              this.fireChainLightning(pr.targetX, pr.targetY, first, Math.round(pr.damage * 0.8), 4, pr.ownerSlot === -1 ? 0 : pr.ownerSlot, '#38bdf8', '#fde047');
+            }
+            for (const e of [...this.enemies]) {
+              if (e.hp <= 0) continue;
+              if (Math.hypot(e.x - pr.targetX, e.y - pr.targetY) <= pr.aoeRadius + e.radius) {
+                if (pr.weaponId === 'acid_flask') e.armorShred = Math.min(0.45, (e.armorShred ?? 0) + 0.1);
+                this.damageEnemy(e, pr.damage, pr.crit, Math.atan2(e.y - pr.targetY, e.x - pr.targetX), pr.knockback, pr.ownerSlot === -1 ? 0 : pr.ownerSlot, 0, false);
+                if (pr.burnDuration && pr.burnDps) {
+                  this.applyBurnToEnemy(e, pr.burnDuration, pr.burnDps, pr.ownerSlot, 0);
+                }
+                if (pr.weaponId === 'volatile_brew' && pr.brewMode === 2 && e.kind !== 'boss') {
+                  e.confusedTimer = Math.max(e.confusedTimer ?? 0, 3.0);
+                  this.spawnText(e.x, e.y - e.radius - 10, '?', '#c084fc', 14);
+                }
               }
             }
           }
@@ -6064,6 +7513,40 @@ export class MelonCatEngine {
               tickTimer: 0.25,
               color: '#ff5229',
             });
+          } else if (pr.weaponId === 'acid_flask') {
+            const poolLife = 2.4 + (pr.weaponTier ?? 1) * 0.65;
+            this.pools.push({
+              fromPlayer: true,
+              ownerSlot: pr.ownerSlot,
+              x: pr.targetX,
+              y: pr.targetY,
+              radius: pr.aoeRadius * 0.95,
+              dps: Math.max(6, Math.round(pr.damage * 0.85)),
+              life: poolLife,
+              maxLife: poolLife,
+              tickTimer: 0.2,
+              color: '#84cc16',
+              isAcidPool: true,
+            });
+          } else if (pr.weaponId === 'grand_pipe_organ' && owner) {
+            soundEngine.playSignatureAbility('symphony');
+            for (const ally of this.players) {
+              if (!ally.alive) continue;
+              if (this.lobby.mode === 'vs' && ally.vsTeam !== owner.vsTeam) continue;
+              if (Math.hypot(ally.x - pr.targetX, ally.y - pr.targetY) <= pr.aoeRadius + ally.radius + 32) {
+                this.healPlayer(ally, Math.max(2, Math.round(ally.stats.maxHp * 0.03)), true);
+              }
+            }
+          } else if (pr.weaponId === 'kraken_bell') {
+            this.tentacleBursts.push({ ownerSlot: pr.ownerSlot === -1 ? 0 : pr.ownerSlot, x: pr.targetX, y: pr.targetY, radius: pr.aoeRadius, life: 1.0, maxLife: 1.0, seed: Math.random() * 10 });
+            for (const e of [...this.enemies]) {
+              if (Math.hypot(e.x - pr.targetX, e.y - pr.targetY) <= pr.aoeRadius + e.radius) {
+                e.chillTimer = Math.max(e.chillTimer, 2.2);
+              }
+            }
+          } else if (pr.weaponId === 'broadside_cannon') {
+            soundEngine.playSignatureAbility('cannon');
+            this.screenShake = Math.max(this.screenShake, 5);
           }
           this.projectiles.splice(i, 1);
         }
@@ -6200,6 +7683,38 @@ export class MelonCatEngine {
       }
 
       if (pr.fromPlayer) {
+        // SOLARIS PRISM: projectiles passing through any of her 3 floating Prism Satellites REFRACT into twin rainbow beams!
+        if (!pr.refracted && pr.ownerSlot >= 0) {
+          const prOwner = this.players[pr.ownerSlot];
+          if (prOwner?.prismNodes) {
+            for (const node of prOwner.prismNodes) {
+              if (distSq(pr.x, pr.y, node.x, node.y) <= 28 * 28) {
+                pr.refracted = true;
+                soundEngine.playSignatureAbility('refract');
+                this.spawnRing(node.x, node.y, 26, '#fde047');
+                const baseAng = Math.atan2(pr.vy, pr.vx);
+                const spd = Math.hypot(pr.vx, pr.vy) * 1.15;
+                for (const offsetA of [-0.28, 0.28]) {
+                  this.projectiles.push({
+                    ...pr,
+                    x: node.x,
+                    y: node.y,
+                    vx: Math.cos(baseAng + offsetA) * spd,
+                    vy: Math.sin(baseAng + offsetA) * spd,
+                    damage: Math.round(pr.damage * 0.72),
+                    life: Math.max(0.55, pr.life),
+                    color: offsetA < 0 ? '#f472b6' : '#38bdf8',
+                    accent: '#fde047',
+                    hitIds: new Set(),
+                    hitPlayerSlots: new Set(),
+                    refracted: true,
+                  });
+                }
+                break;
+              }
+            }
+          }
+        }
         let destroyed = false;
         if (this.lobby.mode === 'vs' && pr.ownerSlot !== -1) {
           const owner = this.players[pr.ownerSlot];
@@ -6210,16 +7725,77 @@ export class MelonCatEngine {
               if (distSq(pr.x, pr.y, opp.x, opp.y) <= (pr.radius + opp.radius * 0.78) ** 2) {
                 if (!pr.hitPlayerSlots) pr.hitPlayerSlots = new Set();
                 pr.hitPlayerSlots.add(opp.slot);
-                this.damageOpponentPlayer(owner, opp, pr.damage, pr.x, pr.y, owner.stats.confusion);
+                if (pr.isFuelPour) {
+                  this.applyFuelToPlayer(opp, 7.0, owner.slot);
+                } else {
+                  if (pr.damage > 0) this.damageOpponentPlayer(owner, opp, pr.damage, pr.x, pr.y, owner.stats.confusion);
+                  if (pr.burnDuration && pr.burnDps) this.applyBurnToPlayer(opp, pr.burnDuration, pr.burnDps, owner.slot, 0);
+                }
                 if (pr.aoeRadius > 0) this.spawnRing(pr.x, pr.y, pr.aoeRadius, pr.accent);
+                // Frost Vial Support: shatter grants nearby allies a Cryo Barrier shield!
+                if (pr.weaponId === 'frost_vial') {
+                  const shieldAmt = 8 + (pr.weaponTier ?? 1) * 3;
+                  for (const ally of this.players) {
+                    if (!ally.alive || ally.vsTeam !== owner.vsTeam) continue;
+                    if (Math.hypot(ally.x - pr.x, ally.y - pr.y) <= 165 + ally.radius || ally.slot === owner.slot) {
+                      const cap = Math.round(ally.stats.maxHp * 0.25);
+                      if (ally.shieldHp < cap) {
+                        ally.shieldHp = Math.min(cap, ally.shieldHp + shieldAmt);
+                        this.spawnText(ally.x, ally.y - ally.radius - 10, `+${shieldAmt} SHIELD`, '#67e8f9', 10);
+                      }
+                    }
+                  }
+                } else if (pr.weaponId === 'tesla_violin') {
+                  const sAmt = 5 + (pr.weaponTier ?? 1) * 2;
+                  for (const ally of this.players) {
+                    if (!ally.alive || ally.vsTeam !== owner.vsTeam) continue;
+                    if (Math.hypot(ally.x - owner.x, ally.y - owner.y) <= 175) {
+                      ally.shieldHp = Math.min(Math.round(ally.stats.maxHp * 0.25), ally.shieldHp + sAmt);
+                    }
+                  }
+                } else if (pr.weaponId === 'paper_crane_swarm') {
+                  this.healPlayer(owner, Math.max(1, Math.round(owner.stats.maxHp * 0.01)), false);
+                } else if (pr.weaponId === 'vinyl_disc_launcher') {
+                  this.addBoneDjHype(owner, 9);
+                }
                 if (pr.pierce > 0) pr.pierce -= 1;
                 else if (pr.bounces > 0) {
                   pr.bounces -= 1;
-                  pr.vx = -pr.vx;
-                  pr.vy = -pr.vy;
+                  let nextX: number | null = null;
+                  let nextY: number | null = null;
+                  let best = 260 * 260;
+                  for (const other of this.players) {
+                    if (!other.alive || other.vsTeam === owner.vsTeam || pr.hitPlayerSlots?.has(other.slot)) continue;
+                    const d2 = distSq(pr.x, pr.y, other.x, other.y);
+                    if (d2 < best) { best = d2; nextX = other.x; nextY = other.y; }
+                  }
+                  if (nextX !== null && nextY !== null) {
+                    const spd = Math.hypot(pr.vx, pr.vy);
+                    const na = Math.atan2(nextY - pr.y, nextX - pr.x);
+                    pr.vx = Math.cos(na) * spd;
+                    pr.vy = Math.sin(na) * spd;
+                  } else {
+                    pr.vx = -pr.vx;
+                    pr.vy = -pr.vy;
+                  }
                 } else {
                   destroyed = true;
                   break;
+                }
+              }
+            }
+            // VS Mode: projectiles also damage & pop rival Phantasm clones!
+            if (!destroyed) {
+              for (let ii = this.illusions.length - 1; ii >= 0; ii--) {
+                const il = this.illusions[ii];
+                const ilTeam = il.vsTeam ?? this.players[il.ownerSlot]?.vsTeam ?? -1;
+                if (ilTeam === owner.vsTeam) continue;
+                if (distSq(pr.x, pr.y, il.x, il.y) <= (pr.radius + il.radius) ** 2) {
+                  il.hp -= Math.max(4, pr.damage);
+                  this.spawnRing(il.x, il.y, 26, '#9cf2ff');
+                  if (il.hp <= 0) this.illusions.splice(ii, 1);
+                  if (pr.pierce > 0) pr.pierce -= 1;
+                  else { destroyed = true; break; }
                 }
               }
             }
@@ -6232,11 +7808,15 @@ export class MelonCatEngine {
           if (distSq(pr.x, pr.y, e.x, e.y) <= (pr.radius + e.radius) ** 2) {
             pr.hitIds.add(e.id);
             const hitAngle = Math.atan2(pr.vy, pr.vx);
-            this.damageEnemy(e, pr.damage, pr.crit, hitAngle, pr.knockback, pr.ownerSlot === -1 ? 0 : pr.ownerSlot, pr.chillDuration, Boolean(pr.fromEngineering));
-            if (pr.burnDuration && pr.burnDps) {
-              e.burnTimer = Math.max(e.burnTimer, pr.burnDuration);
-              e.burnDps = Math.max(e.burnDps, pr.burnDps);
-              e.burnOwnerSlot = pr.ownerSlot;
+            if (pr.isFuelPour) {
+              this.applyFuelToEnemy(e, 7.5, pr.ownerSlot);
+            } else {
+              if (pr.damage > 0) {
+                this.damageEnemy(e, pr.damage, pr.crit, hitAngle, pr.knockback, pr.ownerSlot === -1 ? 0 : pr.ownerSlot, pr.chillDuration, Boolean(pr.fromEngineering));
+              }
+              if (pr.burnDuration && pr.burnDps) {
+                this.applyBurnToEnemy(e, pr.burnDuration, pr.burnDps, pr.ownerSlot, 0);
+              }
             }
             if (pr.chainArcs && pr.chainArcs > 0 && pr.ownerSlot !== -1) {
               this.fireChainLightning(e.x, e.y, e, Math.round(pr.damage * 0.55), pr.chainArcs, pr.ownerSlot, '#c385ff', '#73e2ff');
@@ -6245,9 +7825,48 @@ export class MelonCatEngine {
               this.spawnRing(pr.x, pr.y, pr.aoeRadius, pr.accent);
               for (const other of this.enemies) {
                 if (other.id !== e.id && Math.hypot(other.x - pr.x, other.y - pr.y) <= pr.aoeRadius + other.radius) {
-                  this.damageEnemy(other, Math.round(pr.damage * 0.55), false, Math.atan2(other.y - pr.y, other.x - pr.x), pr.knockback * 0.5, pr.ownerSlot === -1 ? 0 : pr.ownerSlot, pr.chillDuration, Boolean(pr.fromEngineering));
+                  if (pr.isFuelPour) {
+                    this.applyFuelToEnemy(other, 6.0, pr.ownerSlot);
+                  } else {
+                    if (pr.damage > 0) {
+                      this.damageEnemy(other, Math.round(pr.damage * 0.55), false, Math.atan2(other.y - pr.y, other.x - pr.x), pr.knockback * 0.5, pr.ownerSlot === -1 ? 0 : pr.ownerSlot, pr.chillDuration, Boolean(pr.fromEngineering));
+                    }
+                    if (pr.burnDuration && pr.burnDps) {
+                      this.applyBurnToEnemy(other, pr.burnDuration, pr.burnDps, pr.ownerSlot, 0);
+                    }
+                  }
                 }
               }
+            }
+
+            if (pr.weaponId === 'frost_vial' && pr.ownerSlot >= 0) {
+              const shieldAmt = 8 + (pr.weaponTier ?? 1) * 3;
+              for (const ally of this.players) {
+                if (!ally.alive) continue;
+                if (Math.hypot(ally.x - pr.x, ally.y - pr.y) <= 165 + ally.radius || ally.slot === pr.ownerSlot) {
+                  const cap = Math.round(ally.stats.maxHp * 0.25);
+                  if (ally.shieldHp < cap) {
+                    ally.shieldHp = Math.min(cap, ally.shieldHp + shieldAmt);
+                    this.spawnText(ally.x, ally.y - ally.radius - 10, `+${shieldAmt} SHIELD`, '#67e8f9', 10);
+                  }
+                }
+              }
+            } else if (pr.weaponId === 'tesla_violin' && pr.ownerSlot >= 0) {
+              const owner = this.players[pr.ownerSlot];
+              if (owner) {
+                const sAmt = 5 + (pr.weaponTier ?? 1) * 2;
+                for (const ally of this.players) {
+                  if (ally.alive && Math.hypot(ally.x - owner.x, ally.y - owner.y) <= 175) {
+                    ally.shieldHp = Math.min(Math.round(ally.stats.maxHp * 0.25), ally.shieldHp + sAmt);
+                  }
+                }
+              }
+            } else if (pr.weaponId === 'paper_crane_swarm' && pr.ownerSlot >= 0) {
+              const owner = this.players[pr.ownerSlot];
+              if (owner) this.healPlayer(owner, Math.max(1, Math.round(owner.stats.maxHp * 0.015)), false);
+            } else if (pr.weaponId === 'vinyl_disc_launcher' && pr.ownerSlot >= 0) {
+              const owner = this.players[pr.ownerSlot];
+              if (owner) this.addBoneDjHype(owner, 6);
             }
 
             if (pr.bounces > 0) {
@@ -6320,6 +7939,10 @@ export class MelonCatEngine {
     if (e.kind === 'boss' && (e.bossShieldTimer ?? 0) > 0) {
       dmg = Math.max(1, Math.round(dmg * 0.45));
     }
+    // Acid Flask armor shred amplifies incoming damage!
+    if ((e.armorShred ?? 0) > 0) {
+      dmg = Math.round(dmg * (1 + (e.armorShred ?? 0)));
+    }
 
     if ((e.kind === 'boss' || e.kind === 'elite') && owner) {
       dmg = Math.round(dmg * (1 + owner.stats.bossDmgPct / 100));
@@ -6380,7 +8003,11 @@ export class MelonCatEngine {
     this.totalKills += 1;
     this.save.totalKills += 1;
     if (e.chillTimer > 0) this.save.frostKills += 1;
+    if (e.burnTimer > 0) this.save.burningKills += 1;
     if (fromEngineering) this.save.engineeringKills += 1;
+    if (owner && ownerDef?.isBoneDj) {
+      this.addBoneDjHype(owner, e.kind === 'boss' ? 40 : e.kind === 'elite' ? 20 : 12);
+    }
 
     // Grand Architect Vampire Syphon turret heal-on-kill!
     if (fromEngineering && owner?.architectTurret && owner.architectTurret.vampireHeal > 0) {
@@ -6585,6 +8212,7 @@ export class MelonCatEngine {
         const spd = randRange(185, 255);
         this.illusions.push({
           ownerSlot: p.slot,
+          vsTeam: p.vsTeam,
           x: p.x,
           y: p.y,
           vx: Math.cos(ang) * spd,
@@ -6819,19 +8447,26 @@ export class MelonCatEngine {
     const wonRun = !this.isEndless && this.wave >= activeMaxWaves;
     const isStandardMode = this.lobby.mode === 'standard';
     if (wonRun) {
+      const charIds = this.players.map((p) => p.characterId);
       if (this.lobby.mode === 'blob_madness') {
         this.save.blobMadnessCleared = true;
+        recordWinBadgeForPlayers(this.save, charIds, 'blob_madness');
       } else if (this.lobby.mode === 'mirror_arena') {
         this.save.mirrorArenaCleared = true;
+        recordWinBadgeForPlayers(this.save, charIds, 'mirror_arena');
       } else if (this.lobby.mode === 'junkyard') {
         this.save.junkyardCleared = true;
+        recordWinBadgeForPlayers(this.save, charIds, 'junkyard');
       } else if (this.lobby.mode === 'gym') {
         this.save.gymCleared = true;
+        recordWinBadgeForPlayers(this.save, charIds, 'gym');
       } else if (this.lobby.mode === 'boss_rush') {
         this.save.bossRushCleared = true;
+        recordWinBadgeForPlayers(this.save, charIds, 'boss_rush');
       }
       if (isStandardMode) {
         this.save.totalWins += 1;
+        recordWinBadgeForPlayers(this.save, charIds, `d${this.danger}` as 'd0' | 'd1' | 'd2' | 'd3' | 'd4' | 'd5');
         for (const p of this.players) {
           const prevD = this.save.bestDangerByChar[p.characterId];
           if (prevD === undefined || this.danger > prevD) {
@@ -6998,6 +8633,7 @@ export class MelonCatEngine {
     for (const bm of this.beams) this.drawBeam(ctx, bm);
     for (const sl of this.slashes) this.drawSlash(ctx, sl);
     for (const pr of this.projectiles) this.drawProjectile(ctx, pr);
+    this.drawSignatureWorldEffects(ctx);
     for (const pt of this.particles) this.drawParticle(ctx, pt);
     for (const tx of this.texts) this.drawFloatingText(ctx, tx);
 
@@ -8088,6 +9724,66 @@ export class MelonCatEngine {
         ctx.arc(pool.x + flickB * 0.8, pool.y - r * 0.85, r * 0.48, 0, Math.PI * 2);
         ctx.fill();
       }
+    } else if (pool.isFuelPool) {
+      const r = pool.radius * (0.65 + 0.35 * ratio);
+      const t = this.runTimeSec;
+      const seed = pool.x * 0.05 + pool.y * 0.07;
+      ctx.globalAlpha = clamp(ratio, 0.25, 1) * 0.88;
+      // Dark viscous oil slick base
+      const g = ctx.createRadialGradient(pool.x - r * 0.2, pool.y - r * 0.18, r * 0.1, pool.x, pool.y, r * 1.1);
+      g.addColorStop(0, '#3b2b1d');
+      g.addColorStop(0.55, '#1c1917');
+      g.addColorStop(1, 'rgba(12,10,9,0.72)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.ellipse(pool.x, pool.y, r * 1.12, r * 0.86, Math.sin(seed) * 0.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#78350f';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      // Iridescent amber/teal gasoline sheen swirls
+      ctx.globalAlpha = clamp(ratio, 0.2, 1) * 0.52;
+      ctx.fillStyle = '#f59e0b';
+      ctx.beginPath();
+      ctx.ellipse(pool.x - r * 0.24 + Math.sin(t * 2 + seed) * 3, pool.y - r * 0.18, r * 0.42, r * 0.22, -0.35, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#38bdf8';
+      ctx.globalAlpha = clamp(ratio, 0.15, 1) * 0.35;
+      ctx.beginPath();
+      ctx.ellipse(pool.x + r * 0.26, pool.y + r * 0.15, r * 0.32, r * 0.15, 0.45, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(254,240,138,0.68)';
+      ctx.beginPath();
+      ctx.ellipse(pool.x - r * 0.36, pool.y - r * 0.26, r * 0.18, r * 0.08, -0.5, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (pool.isAcidPool) {
+      const r = pool.radius * (0.65 + 0.35 * ratio);
+      const t = this.runTimeSec;
+      const seed = pool.x * 0.09 + pool.y * 0.03;
+      ctx.globalAlpha = clamp(ratio, 0.2, 1) * 0.72;
+      const ag = ctx.createRadialGradient(pool.x, pool.y, r * 0.12, pool.x, pool.y, r * 1.12);
+      ag.addColorStop(0, '#d9f99d');
+      ag.addColorStop(0.5, '#65a30d');
+      ag.addColorStop(1, 'rgba(54,83,20,0.45)');
+      ctx.fillStyle = ag;
+      ctx.beginPath();
+      ctx.ellipse(pool.x, pool.y, r * 1.08, r * 0.88, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#bef264';
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+      // Rising acid bubbles
+      for (let bi = 0; bi < 4; bi++) {
+        const cyc = (t * 1.8 + bi * 0.29 + seed * 0.1) % 1;
+        const bx = pool.x + Math.cos(seed + bi * 2.1) * r * 0.48;
+        const by = pool.y + Math.sin(seed + bi * 1.7) * r * 0.32 - cyc * 6;
+        const br = (2.5 + (bi % 2) * 2) * Math.sin(cyc * Math.PI);
+        ctx.fillStyle = '#ecfccb';
+        ctx.globalAlpha = ratio * 0.85;
+        ctx.beginPath();
+        ctx.arc(bx, by, Math.max(0.5, br), 0, Math.PI * 2);
+        ctx.fill();
+      }
     } else if (pool.isSlimeTrail) {
       const r = pool.radius * (0.45 + 0.55 * ratio);
       ctx.globalAlpha = ratio * 0.56;
@@ -8114,6 +9810,98 @@ export class MelonCatEngine {
       ctx.stroke();
     }
     ctx.restore();
+  }
+
+  private drawStatusCoatings(
+    ctx: CanvasRenderingContext2D,
+    r: number,
+    fueled: boolean,
+    burning: boolean,
+    isDouble: boolean,
+    seed: number
+  ) {
+    const t = this.runTimeSec;
+    if (fueled) {
+      ctx.save();
+      // Glossy dark oil slick coating splashed across the body
+      ctx.fillStyle = 'rgba(20, 14, 10, 0.56)';
+      ctx.beginPath();
+      ctx.ellipse(0, r * 0.08, r * 0.92, r * 0.78, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // Amber & rainbow oily highlights clinging to the surface
+      ctx.fillStyle = 'rgba(245, 158, 11, 0.46)';
+      ctx.beginPath();
+      ctx.ellipse(-r * 0.3, -r * 0.18, r * 0.34, r * 0.22, -0.45, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.35)';
+      ctx.beginPath();
+      ctx.ellipse(r * 0.24, r * 0.2, r * 0.28, r * 0.14, 0.4, 0, Math.PI * 2);
+      ctx.fill();
+      // Falling viscous amber gasoline drips
+      for (let d = 0; d < 3; d++) {
+        const cyc = (t * 2.1 + d * 0.34 + seed * 0.11) % 1;
+        const dx = (d - 1) * r * 0.45 + Math.sin(seed + d) * 3;
+        const dy = r * 0.2 + cyc * r * 0.95;
+        ctx.globalAlpha = 1 - cyc * 0.75;
+        ctx.fillStyle = d === 1 ? '#d97706' : '#1c1917';
+        ctx.beginPath();
+        ctx.moveTo(dx, dy - 5);
+        ctx.quadraticCurveTo(dx + 4, dy + 2, dx, dy + 5);
+        ctx.quadraticCurveTo(dx - 4, dy + 2, dx, dy - 5);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+    if (burning) {
+      ctx.save();
+      const mult = isDouble ? 1.48 : 1.0;
+      const tongues = isDouble ? 7 : 5;
+      // Soft glowing heat halo behind flames
+      const halo = ctx.createRadialGradient(0, -r * 0.15, r * 0.15, 0, -r * 0.1, r * 1.45 * mult);
+      halo.addColorStop(0, isDouble ? 'rgba(255,255,200,0.65)' : 'rgba(255,190,60,0.45)');
+      halo.addColorStop(0.55, isDouble ? 'rgba(255,110,20,0.42)' : 'rgba(239,68,68,0.28)');
+      halo.addColorStop(1, 'rgba(239,68,68,0)');
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(0, -r * 0.1, r * 1.45 * mult, 0, Math.PI * 2);
+      ctx.fill();
+      // Animated rising multi-layer flame tongues wrapping the body
+      for (let i = 0; i < tongues; i++) {
+        const frac = (i / Math.max(1, tongues - 1)) - 0.5;
+        const fx = frac * r * 1.5;
+        const sway = Math.sin(t * 22 + i * 1.7 + seed) * r * 0.18;
+        const fh = r * (0.85 + 0.35 * Math.sin(t * 26 + i * 2.3 + seed)) * mult;
+        const fw = r * 0.36 * mult;
+        ctx.fillStyle = isDouble ? (i % 2 === 0 ? '#f97316' : '#fbbf24') : (i % 2 === 0 ? '#dc2626' : '#f97316');
+        ctx.globalAlpha = 0.88;
+        ctx.beginPath();
+        ctx.moveTo(fx - fw, r * 0.3);
+        ctx.quadraticCurveTo(fx - fw * 0.4 + sway, r * 0.05 - fh * 0.55, fx + sway, -fh);
+        ctx.quadraticCurveTo(fx + fw * 0.4 + sway, r * 0.05 - fh * 0.55, fx + fw, r * 0.3);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = isDouble ? '#fffbeb' : '#fde047';
+        ctx.globalAlpha = 0.92;
+        ctx.beginPath();
+        ctx.moveTo(fx - fw * 0.5, r * 0.25);
+        ctx.quadraticCurveTo(fx + sway * 0.6, -fh * 0.35, fx + sway * 0.5, -fh * 0.65);
+        ctx.quadraticCurveTo(fx + fw * 0.35 + sway * 0.3, -fh * 0.25, fx + fw * 0.5, r * 0.25);
+        ctx.closePath();
+        ctx.fill();
+      }
+      // Rising embers
+      for (let ei = 0; ei < (isDouble ? 4 : 2); ei++) {
+        const cyc = (t * 2.8 + ei * 0.27 + seed * 0.13) % 1;
+        const ex = Math.sin(t * 8 + ei * 2.4 + seed) * r * 0.72;
+        const ey = -r * 0.2 - cyc * r * 1.65 * mult;
+        ctx.globalAlpha = (1 - cyc) * 0.95;
+        ctx.fillStyle = isDouble ? '#fef9c3' : '#fdba74';
+        ctx.beginPath();
+        ctx.arc(ex, ey, (isDouble ? 3.2 : 2.3) * (1 - cyc * 0.35), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
   }
 
   private drawDelayedMortar(ctx: CanvasRenderingContext2D, m: DelayedMortar) {
@@ -8249,16 +10037,21 @@ export class MelonCatEngine {
         this.drawDetailedBlobfish(ctx, proxyEnemy, p.hitFlash > 0, false);
       } else if (p.morphBossId === 'prism_sovereign') {
         this.drawDetailedGlassEnemy(ctx, proxyEnemy, p.hitFlash > 0, false);
+      } else if (p.morphBossId === 'chrono_rind') {
+        this.drawChronoOrSovereignBoss(ctx, proxyEnemy, p.hitFlash > 0, true);
       } else {
-        this.drawChronoOrSovereignBoss(ctx, proxyEnemy, p.hitFlash > 0, false);
+        this.drawDangerBossArchetype(ctx, proxyEnemy, p.hitFlash > 0);
       }
-      // Subtle gold morph countdown ring around transformed Final Melon
-      const frac = Math.max(0, (p.morphTimer ?? 0) / (p.morphDuration ?? 17.5));
+      // Subtle gold morph countdown ring around transformed Final Melon (10s max)
+      const frac = Math.max(0, (p.morphTimer ?? 0) / (p.morphDuration ?? 10.0));
       ctx.strokeStyle = '#ffd166';
       ctx.lineWidth = 5;
       ctx.beginPath();
       ctx.arc(0, 0, arch.radius + 14, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * frac);
       ctx.stroke();
+      if ((p.fueledTimer ?? 0) > 0 || (p.burnTimer ?? 0) > 0) {
+        this.drawStatusCoatings(ctx, arch.radius, (p.fueledTimer ?? 0) > 0, (p.burnTimer ?? 0) > 0, Boolean(p.burnIsDouble), p.slot * 7 + 3);
+      }
       ctx.restore();
       return;
     }
@@ -8279,10 +10072,10 @@ export class MelonCatEngine {
 
     if (this.players.length > 1 && this.phase !== 'TITLE') {
       const ringColor = this.lobby.mode === 'vs'
-        ? (this.lobby.vsFormat === '2v2' ? (p.vsTeam === 0 ? '#fb7185' : '#38bdf8') : binding.color)
+        ? (this.lobby.vsFormat !== 'brawl' ? (p.vsTeam === 0 ? '#fb7185' : '#38bdf8') : binding.color)
         : binding.color;
       ctx.strokeStyle = ringColor;
-      ctx.lineWidth = this.lobby.mode === 'vs' ? 3.6 : 2.5;
+      ctx.lineWidth = this.lobby.mode === 'vs' ? 3.8 : 2.5;
       ctx.beginPath();
       ctx.ellipse(p.x, p.y + 18 * bs, 26 * bs, 11.5 * bs, 0, 0, Math.PI * 2);
       ctx.stroke();
@@ -8536,7 +10329,162 @@ export class MelonCatEngine {
       ctx.fill();
     }
 
+    // THE NEW MECH — Extra tech gadgets: Stage 2+ twin shoulder laser turrets, Stage 3+ EMP core, Stage 4 twin rocket pods
+    if (mechStage >= 2) {
+      for (let side = -1; side <= 1; side += 2) {
+        const tx = side * (drawW * 0.44);
+        ctx.fillStyle = '#334155';
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(tx - 6, -drawH * 0.45, 12, 13, 3);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#38bdf8';
+        ctx.beginPath();
+        ctx.arc(tx + 4 * side, -drawH * 0.39, 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    if (mechStage >= 3) {
+      const empPulse = 0.55 + Math.sin(this.runTimeSec * 7) * 0.45;
+      ctx.strokeStyle = `rgba(56, 189, 248, ${empPulse})`;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.arc(0, 8, 9, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = '#e0f2fe';
+      ctx.beginPath();
+      ctx.arc(0, 8, 4.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (mechStage >= 4) {
+      for (let side = -1; side <= 1; side += 2) {
+        const px = side * (drawW * 0.56);
+        ctx.fillStyle = '#475569';
+        ctx.strokeStyle = '#18181b';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.roundRect(px - 7, -drawH * 0.62, 14, 18, 4);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#ef4444';
+        ctx.beginPath();
+        ctx.arc(px, -drawH * 0.57, 2.5, 0, Math.PI * 2);
+        ctx.arc(px, -drawH * 0.49, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // BREWSTER — crisp white lab coat with blue lapel, pocket & brass goggles
+    if (def.isBrewster) {
+      ctx.fillStyle = '#f8fafc';
+      ctx.strokeStyle = '#1e293b';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(-drawW * 0.42, drawH * 0.02);
+      ctx.lineTo(-drawW * 0.46, drawH * 0.42);
+      ctx.quadraticCurveTo(0, drawH * 0.49, drawW * 0.46, drawH * 0.42);
+      ctx.lineTo(drawW * 0.42, drawH * 0.02);
+      ctx.lineTo(drawW * 0.14, drawH * 0.06);
+      ctx.lineTo(0, drawH * 0.28);
+      ctx.lineTo(-drawW * 0.14, drawH * 0.06);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Sky-blue tie & coat buttons
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.moveTo(-4, drawH * 0.08);
+      ctx.lineTo(4, drawH * 0.08);
+      ctx.lineTo(6, drawH * 0.24);
+      ctx.lineTo(0, drawH * 0.3);
+      ctx.lineTo(-6, drawH * 0.24);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#475569';
+      ctx.beginPath();
+      ctx.arc(0, drawH * 0.36, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+      // Brass lab goggles on forehead
+      ctx.fillStyle = '#92400e';
+      ctx.fillRect(-drawW * 0.39, -drawH * 0.29, drawW * 0.78, 5);
+      for (let gSide = -1; gSide <= 1; gSide += 2) {
+        ctx.fillStyle = gSide < 0 ? '#38bdf8' : '#a855f7';
+        ctx.strokeStyle = '#f5be41';
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.arc(gSide * 9 * bs, -drawH * 0.26, 7 * bs, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(255,255,255,0.75)';
+        ctx.beginPath();
+        ctx.arc(gSide * 9 * bs - 2, -drawH * 0.28, 2 * bs, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // 8 SIGNATURE EXPANSION: bespoke character overlays & active ability visual transforms!
+    this.drawSignatureCharacterOverlay(ctx, p, def, drawW, drawH, bs);
+
+    // FUEL TECHNICIAN — hazard vest, gas belt & hard-hat visor
+    if (def.isFuelTechnician) {
+      ctx.fillStyle = '#f59e0b';
+      ctx.strokeStyle = '#18181b';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(0, -drawH * 0.22, drawW * 0.43, Math.PI, Math.PI * 2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#18181b';
+      ctx.fillRect(-drawW * 0.4, drawH * 0.14, drawW * 0.8, 7);
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(-drawW * 0.3, drawH * 0.155, 10, 4);
+      ctx.fillRect(drawW * 0.1, drawH * 0.155, 10, 4);
+      // Small fuel canister strapped to back
+      ctx.fillStyle = '#dc2626';
+      ctx.strokeStyle = '#18181b';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(-drawW * 0.56, -drawH * 0.1, 11, 22, 4);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // FOREST BURNER — pressurized twin pyro tanks & ember visor mask
+    if (def.isForestBurner) {
+      ctx.fillStyle = '#991b1b';
+      ctx.strokeStyle = '#18181b';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(-drawW * 0.58, -drawH * 0.18, 12, 28, 5);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#f97316';
+      ctx.fillRect(-drawW * 0.55, -drawH * 0.08, 6, 8);
+      // Glowing respirator band across lower face
+      ctx.fillStyle = '#292524';
+      ctx.beginPath();
+      ctx.roundRect(-drawW * 0.34, drawH * 0.06, drawW * 0.68, 10, 4);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#fb923c';
+      ctx.beginPath();
+      ctx.arc(-5, drawH * 0.11, 2.8, 0, Math.PI * 2);
+      ctx.arc(5, drawH * 0.11, 2.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     ctx.restore();
+
+    // Fueled / Burning / Double Burning coatings on VS players!
+    if ((p.fueledTimer ?? 0) > 0 || (p.burnTimer ?? 0) > 0) {
+      ctx.save();
+      ctx.translate(p.x, p.y - bob - flyHeight);
+      this.drawStatusCoatings(ctx, p.radius * 1.15, (p.fueledTimer ?? 0) > 0, (p.burnTimer ?? 0) > 0, Boolean(p.burnIsDouble), p.slot * 11 + 5);
+      ctx.restore();
+    }
 
     // Right Mechanical Hydraulic Punching Arm — drawn in WORLD space so it smoothly aims 360° toward the nearest enemy!
     if (mechStage >= 1) {
@@ -8625,11 +10573,160 @@ export class MelonCatEngine {
   private drawEquippedWeapon(ctx: CanvasRenderingContext2D, x: number, y: number, w: OwnedWeapon, def: (typeof WEAPONS)[number]) {
     ctx.save();
     ctx.translate(x, y);
-    ctx.rotate(w.angle + (w.swingProgress > 0 ? (1 - w.swingProgress) * 1.3 * w.swingDir : 0));
+    // Dynamic per-weapon melee swing / thrust / slam / whip animation!
+    let swingRot = 0;
+    let surgeX = 0;
+    let surgeY = 0;
+    let scaleX = 1;
+    let scaleY = 1;
+    const isFlailSwinging = def.id === 'anchor_flail' && w.swingProgress > 0;
+    if (w.swingProgress > 0) {
+      const u = clamp(1 - w.swingProgress, 0, 1);
+      const sd = w.swingDir;
+      const smooth = (t: number) => t * t * (3 - 2 * t);
+      if (def.id === 'metronome_rapier' || def.id === 'eclipse_dagger') {
+        // Snappy draw-back -> explosive fencing/blink thrust -> crisp return
+        if (u < 0.16) {
+          surgeX = -14 * smooth(u / 0.16);
+          swingRot = -0.18 * sd * (u / 0.16);
+        } else if (u < 0.42) {
+          const p = smooth((u - 0.16) / 0.26);
+          surgeX = -14 + 58 * p;
+          scaleX = 1 + 0.18 * p;
+          swingRot = (-0.18 + 0.34 * p) * sd;
+        } else {
+          const p = smooth((u - 0.42) / 0.58);
+          surgeX = 44 * (1 - p);
+          scaleX = 1.18 - 0.18 * p;
+          swingRot = 0.16 * sd * (1 - p);
+        }
+      } else if (def.id === 'piston_crusher') {
+        // Hydraulic compress -> brutal pneumatic punch -> rebound
+        if (u < 0.18) {
+          const p = smooth(u / 0.18);
+          surgeX = -16 * p;
+          scaleX = 1 - 0.14 * p;
+          scaleY = 1 + 0.14 * p;
+        } else if (u < 0.4) {
+          const p = smooth((u - 0.18) / 0.22);
+          surgeX = -16 + 56 * p;
+          scaleX = 0.86 + 0.34 * p;
+          scaleY = 1.14 - 0.22 * p;
+        } else {
+          const p = smooth((u - 0.4) / 0.6);
+          surgeX = 40 * (1 - p);
+          scaleX = 1.2 - 0.2 * p;
+          scaleY = 0.92 + 0.08 * p;
+        }
+      } else if (def.id === 'magma_bore_drill') {
+        // High-frequency corkscrew bore lunge
+        const env = Math.sin(u * Math.PI);
+        surgeX = 34 * env;
+        surgeY = Math.sin(u * 48) * 3.2 * env;
+        scaleX = 1 + 0.12 * env;
+        swingRot = Math.sin(u * 36) * 0.08 * env;
+      } else if (def.id === 'watermelon_hammer' || def.id === 'seismic_fault_hammer') {
+        // Heavy windup rear-back -> crushing slam -> bounce settle
+        if (u < 0.22) {
+          const p = smooth(u / 0.22);
+          swingRot = -1.45 * sd * p;
+          surgeX = -8 * p;
+          scaleX = 1 + 0.12 * p;
+          scaleY = 1 + 0.12 * p;
+        } else if (u < 0.52) {
+          const p = smooth((u - 0.22) / 0.3);
+          swingRot = (-1.45 + 2.7 * p) * sd;
+          surgeX = -8 + 38 * Math.sin(p * Math.PI * 0.65);
+          scaleX = 1.16;
+          scaleY = 1.14;
+        } else {
+          const p = smooth((u - 0.52) / 0.48);
+          const bounce = Math.sin(p * Math.PI * 2) * (1 - p) * 0.16;
+          swingRot = (1.25 * (1 - p) + bounce) * sd;
+          surgeX = 27 * (1 - p);
+          scaleX = 1 + 0.16 * (1 - p);
+          scaleY = 1 + 0.14 * (1 - p);
+        }
+      } else if (def.id === 'thorny_vine') {
+        // Elastic whip crack extension
+        const env = Math.sin(u * Math.PI);
+        swingRot = (-0.95 + 2.05 * smooth(u)) * sd * (1 - u * 0.3);
+        surgeX = 42 * env;
+        scaleX = 1 + 0.55 * env;
+      } else if (def.id === 'anchor_flail') {
+        // Heavy whipping naval chain arc
+        const env = Math.sin(u * Math.PI);
+        swingRot = (-1.2 + 2.65 * smooth(u)) * sd * (1 - u * 0.22);
+        surgeX = 44 * env;
+        scaleX = 1 + 0.12 * env;
+        scaleY = 1 + 0.12 * env;
+      } else if (def.id === 'kabuto_fan') {
+        // Sweeping gust flourish + fan flares open
+        const env = Math.sin(u * Math.PI);
+        swingRot = (-1.1 + 2.45 * smooth(u)) * sd * (1 - u * 0.35);
+        surgeX = 18 * env;
+        scaleX = 1 + 0.28 * env;
+        scaleY = 1 + 0.3 * env;
+      } else if (def.id === 'can_of_gasoline') {
+        // Pour tilt wobble when nozzle recoils, or heavy bash swing across arc
+        const env = Math.sin(u * Math.PI);
+        if (w.recoil > 0.6) {
+          swingRot = (0.58 + Math.sin(u * 20) * 0.12) * env;
+          surgeX = 16 * env;
+        } else {
+          swingRot = (-1.05 + 2.35 * smooth(u)) * sd * (1 - u * 0.3);
+          surgeX = 24 * env;
+        }
+      } else if (def.kind === 'melee' || def.id === 'turret_wrench') {
+        // Wide dynamic blade/scythe/katana/mic/wrench sweep!
+        const sweep = def.id === 'void_scythe' || def.id === 'folded_katana' ? 1.72 : 1.48;
+        const reach = def.id === 'void_scythe' || def.id === 'folded_katana' ? 28 : 22;
+        if (u < 0.15) {
+          const p = smooth(u / 0.15);
+          swingRot = -sweep * 0.58 * sd * p;
+          surgeX = -6 * p;
+        } else if (u < 0.5) {
+          const p = smooth((u - 0.15) / 0.35);
+          swingRot = (-sweep * 0.58 + sweep * 1.56 * p) * sd;
+          surgeX = -6 + (reach + 6) * Math.sin(p * Math.PI * 0.68);
+          scaleX = 1 + 0.14 * Math.sin(p * Math.PI);
+        } else {
+          const p = smooth((u - 0.5) / 0.5);
+          swingRot = sweep * 0.98 * sd * (1 - p);
+          surgeX = reach * 0.85 * (1 - p);
+        }
+      } else {
+        swingRot = (1 - w.swingProgress) * 1.4 * sd;
+      }
+    }
+    ctx.rotate(w.angle + swingRot);
+    // Extended anchor chain during anchor_flail swing
+    if (isFlailSwinging && surgeX > 4) {
+      ctx.save();
+      ctx.strokeStyle = '#18181b';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(surgeX + 10, 0);
+      ctx.stroke();
+      ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = 2.6;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(surgeX + 10, 0);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+    ctx.translate(surgeX, surgeY);
+    ctx.scale(scaleX, scaleY);
     const kick = -w.recoil;
+    const rim = TIER_COLORS[w.tier].border;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
 
     if (def.id === 'deck_of_cards') {
-      // Highly detailed fanned Trickster Deck of Cards with gold trim & crisp suit marks!
       for (let c = -1; c <= 1; c++) {
         ctx.save();
         ctx.translate(kick, 0);
@@ -8641,9 +10738,6 @@ export class MelonCatEngine {
         ctx.roundRect(-8, -12, 17, 24, 3);
         ctx.fill();
         ctx.stroke();
-        ctx.strokeStyle = '#d97706';
-        ctx.lineWidth = 1;
-        ctx.strokeRect(-5.5, -9.5, 12, 19);
         ctx.fillStyle = c === 0 ? '#dc2626' : '#111827';
         ctx.font = '700 10px sans-serif';
         ctx.textAlign = 'center';
@@ -8655,17 +10749,342 @@ export class MelonCatEngine {
       return;
     }
 
-    ctx.fillStyle = TIER_COLORS[w.tier].border;
-    ctx.strokeStyle = '#181a1c';
+    if (def.id === 'can_of_gasoline') {
+      ctx.fillStyle = '#dc2626';
+      ctx.strokeStyle = '#18181b';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.roundRect(-10 + kick, -11, 20, 22, 4);
+      ctx.fill();
+      ctx.stroke();
+      // Top carry handle
+      ctx.strokeStyle = '#b91c1c';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(-7 + kick, -11);
+      ctx.lineTo(-7 + kick, -15);
+      ctx.lineTo(5 + kick, -15);
+      ctx.lineTo(5 + kick, -11);
+      ctx.stroke();
+      // Yellow nozzle spout pointing right
+      ctx.fillStyle = '#facc15';
+      ctx.strokeStyle = '#18181b';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(8 + kick, -6);
+      ctx.lineTo(20 + kick, -10);
+      ctx.lineTo(20 + kick, -5);
+      ctx.lineTo(10 + kick, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Hazard flame diamond
+      ctx.fillStyle = '#fde047';
+      ctx.beginPath();
+      ctx.moveTo(kick, -5);
+      ctx.lineTo(5 + kick, 1);
+      ctx.lineTo(kick, 6);
+      ctx.lineTo(-5 + kick, 1);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
+
+    if (def.id === 'flamethrower') {
+      const shroud = w.tier === 4 ? '#c026d3' : w.tier === 3 ? '#0ea5e9' : w.tier === 2 ? '#f59e0b' : '#f97316';
+      const pilotOuter = w.tier === 4 ? '#e879f9' : w.tier === 3 ? '#38bdf8' : w.tier === 2 ? '#fbbf24' : '#f97316';
+      const pilotCore = w.tier >= 3 ? '#ffffff' : '#fef08a';
+      // Pressurized fuel canister underneath
+      ctx.fillStyle = w.tier === 4 ? '#581c87' : w.tier === 3 ? '#0c4a6e' : '#dc2626';
+      ctx.strokeStyle = '#18181b';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(-10 + kick, 3, 18, 8, 3);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = shroud;
+      ctx.fillRect(-6 + kick, 5, 10, 3);
+      // Steel barrel & tier-heated cooling shroud
+      ctx.fillStyle = w.tier >= 4 ? '#334155' : '#64748b';
+      ctx.beginPath();
+      ctx.roundRect(-12 + kick, -5, 29, 9, 2.5);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = shroud;
+      ctx.fillRect(-1 + kick, -3.5, 11, 6);
+      // Igniter muzzle & live tier-colored pilot flame!
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(16 + kick, -4, 6, 7);
+      const pf = 5 + (w.tier - 1) * 2.2 + Math.sin(this.runTimeSec * (26 + w.tier * 4)) * 2.6;
+      ctx.fillStyle = pilotOuter;
+      ctx.beginPath();
+      ctx.moveTo(22 + kick, -3 - (w.tier - 1) * 0.6);
+      ctx.lineTo(22 + kick + pf + 4, 0);
+      ctx.lineTo(22 + kick, 3 + (w.tier - 1) * 0.6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = pilotCore;
+      ctx.beginPath();
+      ctx.arc(23.5 + kick, 0, 2.2 + (w.tier - 1) * 0.35, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
+
+    if (this.drawSignatureHeldWeapon(ctx, def, kick, w.tier)) {
+      ctx.restore();
+      return;
+    }
+
+    if (def.isPotion) {
+      const liq = def.id === 'healing_potion' ? '#22c55e' : def.id === 'acid_flask' ? '#84cc16' : def.id === 'frost_vial' ? '#0ea5e9' : '#a855f7';
+      ctx.fillStyle = '#92400e';
+      ctx.strokeStyle = '#18181b';
+      ctx.lineWidth = 1.6;
+      ctx.fillRect(-3 + kick, -14, 6, 5);
+      ctx.strokeRect(-3 + kick, -14, 6, 5);
+      ctx.fillStyle = '#e0f2fe';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(kick, 2, 10, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = liq;
+      ctx.beginPath();
+      ctx.arc(kick, 2, 8.2, -0.25, Math.PI + 0.25);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.75)';
+      ctx.beginPath();
+      ctx.ellipse(-3.5 + kick, -1.5, 2.2, 4, -0.3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
+
+    if (def.id === 'rind_slicer' || def.id === 'eclipse_dagger' || def.id === 'void_scythe') {
+      // Detailed bladed melee weapon silhouettes
+      ctx.fillStyle = '#78350f';
+      ctx.strokeStyle = '#18181b';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(-12 + kick, -3.5, 11, 7, 2);
+      ctx.fill();
+      ctx.stroke();
+      if (def.id === 'void_scythe') {
+        ctx.fillStyle = '#3b0764';
+        ctx.fillRect(-4 + kick, -2.5, 24, 5);
+        ctx.fillStyle = '#c084fc';
+        ctx.beginPath();
+        ctx.moveTo(14 + kick, -2);
+        ctx.quadraticCurveTo(28 + kick, -16, 10 + kick, -22);
+        ctx.quadraticCurveTo(20 + kick, -10, 10 + kick, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      } else if (def.id === 'rind_slicer') {
+        ctx.fillStyle = '#22c55e';
+        ctx.beginPath();
+        ctx.moveTo(-1 + kick, -6);
+        ctx.quadraticCurveTo(20 + kick, -9, 28 + kick, 0);
+        ctx.quadraticCurveTo(20 + kick, 9, -1 + kick, 6);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#fb7185';
+        ctx.beginPath();
+        ctx.moveTo(1 + kick, -3);
+        ctx.quadraticCurveTo(16 + kick, -4, 21 + kick, 0);
+        ctx.quadraticCurveTo(16 + kick, 4, 1 + kick, 3);
+        ctx.closePath();
+        ctx.fill();
+      } else {
+        ctx.fillStyle = '#9333ea';
+        ctx.beginPath();
+        ctx.moveTo(kick, -5);
+        ctx.lineTo(24 + kick, 0);
+        ctx.lineTo(kick, 5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.strokeStyle = '#f5d0fe';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(3 + kick, 0);
+        ctx.lineTo(18 + kick, 0);
+        ctx.stroke();
+      }
+      ctx.restore();
+      return;
+    }
+
+    if (def.id === 'watermelon_hammer' || def.id === 'piston_crusher' || def.id === 'turret_wrench') {
+      ctx.fillStyle = def.id === 'watermelon_hammer' ? '#854d0e' : '#64748b';
+      ctx.strokeStyle = '#18181b';
+      ctx.lineWidth = 2;
+      ctx.fillRect(-10 + kick, -3, 22, 6);
+      ctx.strokeRect(-10 + kick, -3, 22, 6);
+      if (def.id === 'watermelon_hammer') {
+        ctx.fillStyle = '#16a34a';
+        ctx.beginPath();
+        ctx.roundRect(10 + kick, -12, 13, 24, 5);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#f43f5e';
+        ctx.fillRect(13 + kick, -8, 7, 16);
+      } else if (def.id === 'piston_crusher') {
+        ctx.fillStyle = '#f59e0b';
+        ctx.beginPath();
+        ctx.roundRect(10 + kick, -11, 14, 22, 3);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#cbd5e1';
+        ctx.fillRect(21 + kick, -9, 3, 18);
+      } else {
+        ctx.fillStyle = '#2dd4bf';
+        ctx.beginPath();
+        ctx.arc(14 + kick, 0, 9, 0.55, Math.PI * 2 - 0.55);
+        ctx.lineTo(14 + kick, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.restore();
+      return;
+    }
+
+    if (def.id === 'thorny_vine') {
+      ctx.fillStyle = '#5c3a21';
+      ctx.strokeStyle = '#18181b';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(-12 + kick, -3.5, 11, 7, 2);
+      ctx.fill();
+      ctx.stroke();
+      const wave = w.swingProgress > 0 ? Math.sin(w.swingProgress * Math.PI * 3) * 5 : Math.sin(this.runTimeSec * 3) * 1.8;
+      ctx.strokeStyle = '#18181b';
+      ctx.lineWidth = 7;
+      ctx.beginPath();
+      ctx.moveTo(-2 + kick, 0);
+      ctx.bezierCurveTo(10 + kick, -8 + wave, 22 + kick, 8 - wave, 34 + kick, wave * 0.4);
+      ctx.stroke();
+      ctx.strokeStyle = '#3fae63';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(-2 + kick, 0);
+      ctx.bezierCurveTo(10 + kick, -8 + wave, 22 + kick, 8 - wave, 34 + kick, wave * 0.4);
+      ctx.stroke();
+      // Thorns & bright leaf tip
+      ctx.fillStyle = '#9cf075';
+      for (const [tx, ty] of [[9 + kick, -4 + wave * 0.5], [19 + kick, 4 - wave * 0.5], [27 + kick, -2 + wave * 0.3]]) {
+        ctx.beginPath();
+        ctx.moveTo(tx, ty);
+        ctx.lineTo(tx + 3, ty - 5);
+        ctx.lineTo(tx + 5, ty + 1);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.fillStyle = '#84cc16';
+      ctx.strokeStyle = '#18181b';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(32 + kick, wave * 0.4 - 4);
+      ctx.lineTo(42 + kick, wave * 0.4);
+      ctx.lineTo(32 + kick, wave * 0.4 + 4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
+
+    if (def.id === 'volleyball') {
+      ctx.fillStyle = '#fff5f9';
+      ctx.strokeStyle = '#47152e';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(kick, 0, 10, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = '#ff6eab';
+      ctx.beginPath();
+      ctx.arc(-4 + kick, 0, 8, -0.9, 0.9);
+      ctx.stroke();
+      ctx.strokeStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.moveTo(-7 + kick, -4);
+      ctx.quadraticCurveTo(kick, 0, 7 + kick, 4);
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
+
+    if (def.id === 'sawblade_yoyo' || def.id === 'magma_ring') {
+      ctx.fillStyle = def.id === 'magma_ring' ? '#ea580c' : '#cbd5e1';
+      ctx.strokeStyle = '#18181b';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let i = 0; i < 12; i++) {
+        const a = (Math.PI * 2 * i) / 12 + this.runTimeSec * 4;
+        const rr = i % 2 === 0 ? 11 : 7;
+        if (i === 0) ctx.moveTo(kick + Math.cos(a) * rr, Math.sin(a) * rr);
+        else ctx.lineTo(kick + Math.cos(a) * rr, Math.sin(a) * rr);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = def.id === 'magma_ring' ? '#fef08a' : '#ef4444';
+      ctx.beginPath();
+      ctx.arc(kick, 0, 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
+
+    // Detailed ranged / magic weapon silhouettes
+    ctx.strokeStyle = '#18181b';
     ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.roundRect(-8 + kick, -4.5, def.kind === 'melee' ? 24 : 20, 9, 3.5);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = def.accent;
-    ctx.beginPath();
-    ctx.arc(8 + kick, 0, 3, 0, Math.PI * 2);
-    ctx.fill();
+    if (def.kind === 'ranged') {
+      // Stock / grip
+      ctx.fillStyle = '#78350f';
+      ctx.beginPath();
+      ctx.roundRect(-13 + kick, -2, 10, 7, 2);
+      ctx.fill();
+      ctx.stroke();
+      // Receiver colored by weapon accent / tier
+      ctx.fillStyle = def.color;
+      ctx.beginPath();
+      ctx.roundRect(-6 + kick, -5.5, 22, 10, 3);
+      ctx.fill();
+      ctx.stroke();
+      // Barrel & muzzle ring
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(14 + kick, -3.2, 11, 6.4);
+      ctx.strokeRect(14 + kick, -3.2, 11, 6.4);
+      ctx.fillStyle = rim;
+      ctx.fillRect(22 + kick, -4, 3, 8);
+      // Glowing scope/core accent
+      ctx.fillStyle = def.accent;
+      ctx.beginPath();
+      ctx.arc(5 + kick, -5.5, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    } else {
+      // Ornate melee/wand/gadget fallback
+      ctx.fillStyle = def.color;
+      ctx.beginPath();
+      ctx.roundRect(-10 + kick, -5, 26, 10, 4);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = rim;
+      ctx.fillRect(-3 + kick, -7, 4, 14);
+      ctx.fillStyle = def.accent;
+      ctx.beginPath();
+      ctx.arc(12 + kick, 0, 4.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
@@ -8794,6 +11213,14 @@ export class MelonCatEngine {
 
     if (e.kind === 'boss' && e.bossArchetypeId === 'chrono_rind') {
       this.drawChronoOrSovereignBoss(ctx, e, isFlash, true);
+      if ((e.fueledTimer ?? 0) > 0 || e.burnTimer > 0) this.drawStatusCoatings(ctx, e.radius, (e.fueledTimer ?? 0) > 0, e.burnTimer > 0, Boolean(e.burnIsDouble), e.id);
+      ctx.restore();
+      return;
+    }
+
+    if (e.kind === 'boss' && e.bossArchetypeId) {
+      this.drawDangerBossArchetype(ctx, e, isFlash);
+      if ((e.fueledTimer ?? 0) > 0 || e.burnTimer > 0) this.drawStatusCoatings(ctx, e.radius, (e.fueledTimer ?? 0) > 0, e.burnTimer > 0, Boolean(e.burnIsDouble), e.id);
       ctx.restore();
       return;
     }
@@ -8977,12 +11404,9 @@ export class MelonCatEngine {
       ctx.fill();
     }
 
-    // Burning indicator
-    if (e.burnTimer > 0) {
-      ctx.fillStyle = '#ff8243';
-      ctx.beginPath();
-      ctx.arc(e.radius * 0.55, -e.radius * 0.55, 5, 0, Math.PI * 2);
-      ctx.fill();
+    // Fueled / Burning / Double Burning detailed visual coatings on enemies & bosses!
+    if ((e.fueledTimer ?? 0) > 0 || e.burnTimer > 0) {
+      this.drawStatusCoatings(ctx, e.radius, (e.fueledTimer ?? 0) > 0, e.burnTimer > 0, Boolean(e.burnIsDouble), e.id);
     }
 
     // Confused ? indicator!
@@ -9980,26 +12404,1026 @@ export class MelonCatEngine {
     ctx.fill();
   }
 
+  private drawDangerBossArchetype(ctx: CanvasRenderingContext2D, e: Enemy, isFlash: boolean) {
+    const id = e.bossArchetypeId;
+    const r = e.radius;
+    const t = this.runTimeSec;
+    ctx.save();
+    ctx.strokeStyle = '#18181b';
+    ctx.lineWidth = 4;
+
+    if (id === 'melon_monarch') {
+      // Regal striped emerald Melon King with golden shoulder pauldrons & ruby crown
+      ctx.fillStyle = '#f5be41';
+      ctx.beginPath();
+      ctx.ellipse(-r * 0.85, 0, r * 0.34, r * 0.44, -0.2, 0, Math.PI * 2);
+      ctx.ellipse(r * 0.85, 0, r * 0.34, r * 0.44, 0.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = isFlash ? '#fff' : '#22a854';
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      if (!isFlash) {
+        ctx.strokeStyle = '#115e31';
+        ctx.lineWidth = 6;
+        for (let i = -2; i <= 2; i++) {
+          ctx.beginPath();
+          ctx.arc(i * r * 0.16, 0, r * 0.85, -1.1, 1.1);
+          ctx.stroke();
+        }
+      }
+      ctx.fillStyle = '#ffd166';
+      ctx.strokeStyle = '#18181b';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.56, -r * 0.65);
+      ctx.lineTo(-r * 0.42, -r * 1.25);
+      ctx.lineTo(-r * 0.16, -r * 0.88);
+      ctx.lineTo(0, -r * 1.38);
+      ctx.lineTo(r * 0.16, -r * 0.88);
+      ctx.lineTo(r * 0.42, -r * 1.25);
+      ctx.lineTo(r * 0.56, -r * 0.65);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#e11d48';
+      ctx.beginPath();
+      ctx.arc(0, -r * 0.9, r * 0.12, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.arc(-r * 0.28, -r * 0.08, r * 0.14, 0, Math.PI * 2);
+      ctx.arc(r * 0.28, -r * 0.08, r * 0.14, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (id === 'bramble_king') {
+      // Thorny bark titan with antler roots & spiked vine halo
+      ctx.strokeStyle = '#166534';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 1.22, t * 0.7, t * 0.7 + Math.PI * 2);
+      ctx.stroke();
+      for (let i = 0; i < 8; i++) {
+        const a = (Math.PI * 2 * i) / 8 + t * 0.7;
+        ctx.fillStyle = '#4ade80';
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * r * 1.05, Math.sin(a) * r * 1.05);
+        ctx.lineTo(Math.cos(a + 0.14) * r * 1.38, Math.sin(a + 0.14) * r * 1.38);
+        ctx.lineTo(Math.cos(a - 0.14) * r * 1.15, Math.sin(a - 0.14) * r * 1.15);
+        ctx.closePath();
+        ctx.fill();
+      }
+      // Antler branches
+      ctx.strokeStyle = '#5c3a21';
+      ctx.lineWidth = 9;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.45, -r * 0.6); ctx.lineTo(-r * 0.95, -r * 1.32);
+      ctx.moveTo(r * 0.45, -r * 0.6); ctx.lineTo(r * 0.95, -r * 1.32);
+      ctx.stroke();
+      ctx.fillStyle = isFlash ? '#fff' : '#4d331f';
+      ctx.strokeStyle = '#18181b';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.roundRect(-r * 0.95, -r * 0.92, r * 1.9, r * 1.84, r * 0.48);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#84cc16';
+      ctx.beginPath();
+      ctx.ellipse(-r * 0.3, -r * 0.12, r * 0.17, r * 0.09, 0.25, 0, Math.PI * 2);
+      ctx.ellipse(r * 0.3, -r * 0.12, r * 0.17, r * 0.09, -0.25, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (id === 'cinder_sovereign') {
+      // Cracked volcanic obsidian juggernaut with glowing magma veins & flame crown
+      for (let i = -2; i <= 2; i++) {
+        const fh = r * (0.45 + Math.abs(Math.sin(t * 14 + i)) * 0.38);
+        ctx.fillStyle = i % 2 === 0 ? '#f97316' : '#fbbf24';
+        ctx.beginPath();
+        ctx.moveTo(i * r * 0.3 - r * 0.18, -r * 0.65);
+        ctx.lineTo(i * r * 0.3, -r * 0.65 - fh);
+        ctx.lineTo(i * r * 0.3 + r * 0.18, -r * 0.65);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.fillStyle = isFlash ? '#fff' : '#292524';
+      ctx.strokeStyle = '#ea580c';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      if (!isFlash) {
+        ctx.strokeStyle = '#f97316';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(-r * 0.6, -r * 0.3); ctx.lineTo(-r * 0.1, 0); ctx.lineTo(-r * 0.45, r * 0.55);
+        ctx.moveTo(r * 0.55, -r * 0.35); ctx.lineTo(r * 0.15, 0); ctx.lineTo(r * 0.5, r * 0.5);
+        ctx.stroke();
+        ctx.fillStyle = '#fef08a';
+        ctx.beginPath();
+        ctx.arc(0, r * 0.15, r * 0.24, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (id === 'storm_conductor') {
+      // Brass & cobalt tesla monarch with dual pylons & orbiting lightning ring
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 4;
+      ctx.setLineDash([12, 8]);
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 1.32, t * 2.5, t * 2.5 + Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      for (let side = -1; side <= 1; side += 2) {
+        ctx.fillStyle = '#d97706';
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.roundRect(side * r * 0.72 - 12, -r * 1.05, 24, r * 0.7, 6);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#e0f2fe';
+        ctx.beginPath();
+        ctx.arc(side * r * 0.72, -r * 1.08, 9, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = isFlash ? '#fff' : '#1e3a8a';
+      ctx.strokeStyle = '#7dd3fc';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#e0f2fe';
+      ctx.fillRect(-r * 0.58, -r * 0.16, r * 1.16, r * 0.22);
+    } else if (id === 'eclipse_warden') {
+      // Crescent-horned twilight reaper wrapped in violet/gold eclipse halo
+      ctx.fillStyle = 'rgba(168,85,247,0.28)';
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 1.36, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fbbf24';
+      ctx.strokeStyle = '#1e1b4b';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.arc(0, -r * 0.78, r * 0.58, 0.2, Math.PI - 0.2);
+      ctx.arc(0, -r * 0.96, r * 0.44, Math.PI - 0.35, 0.35, true);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = isFlash ? '#fff' : '#2e1065';
+      ctx.strokeStyle = '#e879f9';
+      ctx.lineWidth = 4.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#f472b6';
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.45, -r * 0.08); ctx.lineTo(-r * 0.1, r * 0.06); ctx.lineTo(-r * 0.4, r * 0.14); ctx.closePath(); ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(r * 0.45, -r * 0.08); ctx.lineTo(r * 0.1, r * 0.06); ctx.lineTo(r * 0.4, r * 0.14); ctx.closePath(); ctx.fill();
+    } else {
+      // abyssal_apex: cosmic void leviathan with jagged obsidian fins & event-horizon rings
+      ctx.save();
+      ctx.rotate(-t * 1.8);
+      ctx.strokeStyle = '#c084fc';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, r * 1.5, r * 0.55, 0.4, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, r * 1.5, r * 0.55, -0.6, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+      ctx.fillStyle = isFlash ? '#fff' : '#0f0720';
+      ctx.strokeStyle = '#a855f7';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      for (let i = 0; i < 12; i++) {
+        const a = (Math.PI * 2 * i) / 12 + t * 0.35;
+        const rr = i % 2 === 0 ? r * 1.14 : r * 0.86;
+        if (i === 0) ctx.moveTo(Math.cos(a) * rr, Math.sin(a) * rr);
+        else ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.arc(-r * 0.28, -r * 0.14, r * 0.13, 0, Math.PI * 2);
+      ctx.arc(r * 0.28, -r * 0.14, r * 0.13, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#e11d48';
+      ctx.beginPath();
+      ctx.ellipse(0, r * 0.26, r * 0.36, r * 0.16, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   private drawSlash(ctx: CanvasRenderingContext2D, sl: SlashArc) {
-    const a = Math.max(0, sl.life / sl.maxLife);
+    const a = clamp(sl.life / sl.maxLife, 0, 1);
+    const p = 1 - a; // 0 -> 1 over swing lifetime
+    const easeOut = 1 - Math.pow(1 - p, 2.4);
+    const sd = sl.swingDir ?? 1;
+    const R = sl.range;
+    const half = sl.arcWidth * 0.5;
+    const wid = sl.weaponId;
+    const tier = sl.tier ?? 1;
+
+    // Helper: draw a razor-tapered crescent blade sweep (thick center, sharp needle tips!)
+    const drawCrescent = (
+      outerR: number,
+      thickness: number,
+      startA: number,
+      endA: number,
+      fill: string,
+      strokeCol?: string,
+      strokeW = 0,
+      innerRatio = 0.52
+    ) => {
+      const steps = 18;
+      ctx.beginPath();
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const ang = startA + (endA - startA) * t;
+        const r = outerR * (0.9 + 0.1 * Math.sin(t * Math.PI));
+        const px = Math.cos(ang) * r;
+        const py = Math.sin(ang) * r;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      for (let i = steps; i >= 0; i--) {
+        const t = i / steps;
+        const ang = startA + (endA - startA) * t;
+        const env = Math.pow(Math.sin(t * Math.PI), 0.78);
+        const rOut = outerR * (0.9 + 0.1 * Math.sin(t * Math.PI));
+        const rIn = Math.max(0, rOut - thickness * env * (1.0 - (1 - innerRatio) * 0.25));
+        ctx.lineTo(Math.cos(ang) * rIn, Math.sin(ang) * rIn);
+      }
+      ctx.closePath();
+      ctx.fillStyle = fill;
+      ctx.fill();
+      if (strokeCol && strokeW > 0) {
+        ctx.strokeStyle = strokeCol;
+        ctx.lineWidth = strokeW;
+        ctx.stroke();
+      }
+    };
+
     ctx.save();
     ctx.translate(sl.x, sl.y);
     ctx.rotate(sl.angle);
-    ctx.globalAlpha = a;
-    ctx.strokeStyle = sl.color;
-    ctx.lineWidth = 14 * a;
+    ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.arc(0, 0, sl.range * 0.78, -sl.arcWidth / 2, sl.arcWidth / 2);
-    ctx.stroke();
+
+    // Sweep window progressively races across the arc!
+    const headFrac = Math.min(1, p * 2.1);
+    const tailFrac = Math.max(0, (p - 0.18) / 0.82);
+    const sweepStart = sd > 0 ? -half + sl.arcWidth * tailFrac : half - sl.arcWidth * tailFrac;
+    const sweepEnd = sd > 0 ? -half + sl.arcWidth * headFrac : half - sl.arcWidth * headFrac;
+    const tipAng = sweepEnd;
+
+    // 1. ECLIPSE DAGGER — Cross-cut X shadow execution flash!
+    if (wid === 'eclipse_dagger') {
+      const s = R * (0.65 + easeOut * 0.65);
+      ctx.globalAlpha = a;
+      // Expanding eclipse halo
+      ctx.strokeStyle = '#7344b8';
+      ctx.lineWidth = 4 * a;
+      ctx.beginPath();
+      ctx.arc(0, 0, s * 0.58, 0, Math.PI * 2);
+      ctx.stroke();
+      // Razor X-slashes
+      for (const rot of [-0.65 * sd, 0.85 * sd]) {
+        ctx.save();
+        ctx.rotate(rot);
+        ctx.fillStyle = '#581c87';
+        ctx.beginPath();
+        ctx.moveTo(-s * 0.9, 0);
+        ctx.quadraticCurveTo(0, -14 * a, s * 1.15, 0);
+        ctx.quadraticCurveTo(0, 14 * a, -s * 0.9, 0);
+        ctx.fill();
+        ctx.fillStyle = '#f5d0fe';
+        ctx.beginPath();
+        ctx.moveTo(-s * 0.68, 0);
+        ctx.quadraticCurveTo(0, -5.5 * a, s * 0.98, 0);
+        ctx.quadraticCurveTo(0, 5.5 * a, -s * 0.68, 0);
+        ctx.fill();
+        ctx.restore();
+      }
+      // Center star glint
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(0, 0, 9 * a, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
+
+    // 2. RIND SLICER — Watermelon wedge crescent cleave + flying seeds!
+    if (wid === 'rind_slicer') {
+      const outer = R * (0.86 + easeOut * 0.14);
+      ctx.globalAlpha = a * 0.96;
+      drawCrescent(outer, 34 * (0.6 + 0.4 * a), sweepStart, sweepEnd, '#15803d', '#14161a', 2.4);
+      drawCrescent(outer - 5, 23 * (0.6 + 0.4 * a), sweepStart, sweepEnd, '#86efac');
+      drawCrescent(outer - 12, 16 * (0.6 + 0.4 * a), sweepStart, sweepEnd, '#fb7185');
+      // Crisp inner highlight wave
+      drawCrescent(outer - 2, 5.5 * a, sweepStart, sweepEnd, '#fffdf7');
+      // Flying watermelon seeds along the cleave
+      ctx.fillStyle = '#18181b';
+      for (let i = 0; i < 6; i++) {
+        const f = i / 5;
+        const sa = -half + sl.arcWidth * f;
+        const sr = outer * (0.72 + easeOut * 0.24) + (i % 2 === 0 ? 7 : -6);
+        ctx.beginPath();
+        ctx.ellipse(Math.cos(sa) * sr, Math.sin(sa) * sr, 4.2 * a, 2.3 * a, sa, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+      return;
+    }
+
+    // 3. THORNY VINE — Whipping elastic S-curve vine with thorns & tip crack star!
+    if (wid === 'thorny_vine') {
+      const len = R * (0.55 + Math.sin(Math.min(1, p * 1.35) * Math.PI * 0.5) * 0.52);
+      const amp = 26 * sd * Math.sin(p * Math.PI * 2.2) * (1 - p * 0.6);
+      ctx.globalAlpha = a;
+      // Outer dark whip trail
+      ctx.strokeStyle = '#14532d';
+      ctx.lineWidth = 12 * a + 3;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.bezierCurveTo(len * 0.34, amp, len * 0.68, -amp * 0.9, len, amp * 0.15);
+      ctx.stroke();
+      // Main emerald vine body
+      ctx.strokeStyle = '#3fae63';
+      ctx.lineWidth = 7.5 * a + 1.5;
+      ctx.stroke();
+      // Highlight core
+      ctx.strokeStyle = '#bef264';
+      ctx.lineWidth = 2.8 * a;
+      ctx.stroke();
+      // Sharp thorns protruding along the whip
+      ctx.fillStyle = '#d9f99d';
+      ctx.strokeStyle = '#14532d';
+      ctx.lineWidth = 1.2;
+      for (let i = 1; i <= 5; i++) {
+        const t = i / 6;
+        const tx = len * t;
+        const ty = Math.sin(t * Math.PI * 2) * amp * 0.52;
+        const dir = i % 2 === 0 ? 1 : -1;
+        ctx.beginPath();
+        ctx.moveTo(tx - 4, ty);
+        ctx.lineTo(tx + 5, ty + dir * 13 * a);
+        ctx.lineTo(tx + 6, ty);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+      // Snap-crack star burst at whip tip
+      const tx = len;
+      const ty = amp * 0.15;
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      for (let k = 0; k < 8; k++) {
+        const r = (k % 2 === 0 ? 22 : 7) * (0.4 + 0.6 * a);
+        const ka = (Math.PI * 2 * k) / 8 + p * 1.4;
+        if (k === 0) ctx.moveTo(tx + Math.cos(ka) * r, ty + Math.sin(ka) * r);
+        else ctx.lineTo(tx + Math.cos(ka) * r, ty + Math.sin(ka) * r);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
+
+    // 4. WATERMELON HAMMER — Crushing radial rind slam + floor cracks + pulp burst!
+    if (wid === 'watermelon_hammer') {
+      const ix = R * 0.64;
+      const burstR = R * (0.42 + easeOut * 0.55);
+      // Sweeping smash trail leading into impact
+      ctx.globalAlpha = a * 0.85;
+      drawCrescent(R * 0.78, 28 * a, -half * 0.9 * sd, 0.25 * sd, '#16a34a', '#14161a', 2);
+      drawCrescent(R * 0.73, 14 * a, -half * 0.8 * sd, 0.2 * sd, '#fb7185');
+      // Ground shatter cracks at slam center
+      ctx.save();
+      ctx.translate(ix, 0);
+      ctx.globalAlpha = a;
+      ctx.strokeStyle = '#14161a';
+      ctx.lineWidth = 4 * a;
+      for (let k = 0; k < 7; k++) {
+        const ca = (Math.PI * 2 * k) / 7 + 0.2;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(ca) * 10, Math.sin(ca) * 10);
+        ctx.lineTo(Math.cos(ca + 0.14) * burstR * 0.55, Math.sin(ca + 0.14) * burstR * 0.55);
+        ctx.lineTo(Math.cos(ca - 0.06) * burstR * 0.92, Math.sin(ca - 0.06) * burstR * 0.92);
+        ctx.stroke();
+      }
+      // Radial pulp & rind shock ring
+      ctx.strokeStyle = '#f43f5e';
+      ctx.lineWidth = 10 * a;
+      ctx.beginPath();
+      ctx.arc(0, 0, burstR * 0.78, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = '#86efac';
+      ctx.lineWidth = 4.5 * a;
+      ctx.beginPath();
+      ctx.arc(0, 0, burstR * 0.92, 0, Math.PI * 2);
+      ctx.stroke();
+      // Flying melon chunks & seeds
+      for (let k = 0; k < 8; k++) {
+        const ca = (Math.PI * 2 * k) / 8 + p * 0.5;
+        const cr = burstR * (0.48 + (k % 2) * 0.32);
+        ctx.fillStyle = k % 2 === 0 ? '#f43f5e' : '#22c55e';
+        ctx.strokeStyle = '#14161a';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(Math.cos(ca) * cr, Math.sin(ca) * cr, 6.5 * a, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.restore();
+      ctx.restore();
+      return;
+    }
+
+    // 5. PISTON CRUSHER & MECH PUNCH — Pneumatic cone + twin sonic chevrons + steam puffs!
+    if (wid === 'piston_crusher' || sl.isMechPunch) {
+      const len = R * (0.42 + easeOut * 0.68);
+      const colMain = sl.isMechPunch ? '#ffaa44' : '#f5be41';
+      const colCore = sl.isMechPunch ? '#fff7ed' : '#e2e8f0';
+      ctx.globalAlpha = a;
+      // Compressed pneumatic spear cone
+      ctx.fillStyle = colMain;
+      ctx.strokeStyle = '#18181b';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(6, -18 * a);
+      ctx.lineTo(len, 0);
+      ctx.lineTo(6, 18 * a);
+      ctx.lineTo(18, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Inner steel/white core thrust
+      ctx.fillStyle = colCore;
+      ctx.beginPath();
+      ctx.moveTo(10, -8 * a);
+      ctx.lineTo(len * 0.92, 0);
+      ctx.lineTo(10, 8 * a);
+      ctx.closePath();
+      ctx.fill();
+      // Twin expanding sonic-boom chevrons
+      for (let i = 0; i < 2; i++) {
+        const cx = len * (0.48 + i * 0.34);
+        const w = (34 + i * 18) * (0.65 + easeOut * 0.45);
+        ctx.strokeStyle = i === 0 ? '#ffffff' : colMain;
+        ctx.lineWidth = (7 - i * 2) * a;
+        ctx.beginPath();
+        ctx.arc(cx - w * 0.55, 0, w * 0.72, -0.78, 0.78);
+        ctx.stroke();
+      }
+      // Steam exhaust puffs
+      ctx.fillStyle = 'rgba(241,245,249,0.72)';
+      for (const side of [-1, 1]) {
+        ctx.beginPath();
+        ctx.arc(len * 0.28 + p * 18, side * (18 + p * 22), 11 * a, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+      return;
+    }
+
+    // 6. VOID SCYTHE (& Echo Cut) — Reaping cosmic violet/crimson rift crescent!
+    if (wid === 'void_scythe') {
+      const outer = R * (0.88 + easeOut * 0.16);
+      ctx.globalAlpha = sl.isEcho ? a * 0.85 : a;
+      // Outer dark void aura
+      drawCrescent(outer + 6, 44 * (0.55 + 0.45 * a), sweepStart, sweepEnd, sl.isEcho ? '#4c1d95' : '#2e1065');
+      // Vibrant violet reaping blade
+      drawCrescent(outer, 28 * (0.6 + 0.4 * a), sweepStart, sweepEnd, '#a855f7', sl.isEcho ? '#f472b6' : '#18181b', 2.2);
+      // Crimson-pink cosmic edge
+      drawCrescent(outer - 2, 12 * a, sweepStart, sweepEnd, '#ff6495');
+      // Razor white rift spine
+      drawCrescent(outer - 5, 4.5 * a, sweepStart, sweepEnd, '#faf5ff');
+      // Trailing void wisps & stars
+      ctx.fillStyle = sl.isEcho ? '#f472b6' : '#e9d5ff';
+      for (let i = 0; i < 6; i++) {
+        const f = i / 5;
+        const wa = -half + sl.arcWidth * f;
+        const wr = outer * (0.68 + (i % 2) * 0.28);
+        ctx.beginPath();
+        ctx.arc(Math.cos(wa) * wr, Math.sin(wa) * wr, (5.5 - i * 0.4) * a, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+      return;
+    }
+
+    // 7. CAN OF GASOLINE — Heavy sloshing crimson/amber smack + oil droplets + hazard star!
+    if (wid === 'can_of_gasoline') {
+      const outer = R * (0.8 + easeOut * 0.16);
+      ctx.globalAlpha = a;
+      drawCrescent(outer, 30 * a, sweepStart, sweepEnd, '#7f1d1d', '#18181b', 2);
+      drawCrescent(outer - 4, 20 * a, sweepStart, sweepEnd, '#e11d48');
+      drawCrescent(outer - 9, 10 * a, sweepStart, sweepEnd, '#fbbf24');
+      // Dark oil splash blobs
+      ctx.fillStyle = '#261a10';
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 1.4;
+      for (let i = 0; i < 6; i++) {
+        const f = i / 5;
+        const oa = -half + sl.arcWidth * f;
+        const or = outer * (0.7 + easeOut * 0.25) + (i % 2 === 0 ? 10 : -8);
+        ctx.beginPath();
+        ctx.arc(Math.cos(oa) * or, Math.sin(oa) * or, 6 * a, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.restore();
+      return;
+    }
+
+    // 8. TURRET WRENCH — Teal/steel mechanic arc + spinning sparks & gear glints!
+    if (wid === 'turret_wrench') {
+      const outer = R * (0.84 + easeOut * 0.12);
+      ctx.globalAlpha = a;
+      drawCrescent(outer, 26 * a, sweepStart, sweepEnd, '#0f766e', '#14161a', 2);
+      drawCrescent(outer - 3, 14 * a, sweepStart, sweepEnd, '#2dd4bf');
+      drawCrescent(outer - 6, 6 * a, sweepStart, sweepEnd, '#e2e8f0');
+      // Metallic sparks flying off the wrench arc
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = 2.6 * a;
+      for (let i = 0; i < 5; i++) {
+        const f = i / 4;
+        const sa = -half + sl.arcWidth * f;
+        const r1 = outer * (0.82 + p * 0.12);
+        const r2 = r1 + 14 * a;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(sa) * r1, Math.sin(sa) * r1);
+        ctx.lineTo(Math.cos(sa) * r2, Math.sin(sa) * r2);
+        ctx.stroke();
+      }
+      ctx.restore();
+      return;
+    }
+
+    // 9. METRONOME RAPIER — Needle-sharp golden fencing lunge + tempo ring & musical glint!
+    if (wid === 'metronome_rapier') {
+      const len = R * (0.65 + easeOut * 0.5);
+      ctx.globalAlpha = a;
+      // Golden harmonic pulse ring
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 3.5 * a;
+      ctx.beginPath();
+      ctx.arc(len * 0.25, 0, (24 + easeOut * 34), -0.95, 0.95);
+      ctx.stroke();
+      // Razor fencing thrust needle
+      ctx.fillStyle = '#d97706';
+      ctx.strokeStyle = '#18181b';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-6, -12 * a);
+      ctx.lineTo(len, 0);
+      ctx.lineTo(-6, 12 * a);
+      ctx.lineTo(14, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.moveTo(4, -5.5 * a);
+      ctx.lineTo(len * 0.96, 0);
+      ctx.lineTo(4, 5.5 * a);
+      ctx.closePath();
+      ctx.fill();
+      // Twin side speed streaks
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2.2 * a;
+      for (const s of [-1, 1]) {
+        ctx.beginPath();
+        ctx.moveTo(len * 0.2, s * 16);
+        ctx.lineTo(len * 0.78, s * 6);
+        ctx.stroke();
+      }
+      // 4-point star glint at rapier point
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(len + 14 * a, 0); ctx.lineTo(len + 3, -3 * a);
+      ctx.lineTo(len, -14 * a); ctx.lineTo(len - 3, -3 * a);
+      ctx.lineTo(len - 14 * a, 0); ctx.lineTo(len - 3, 3 * a);
+      ctx.lineTo(len, 14 * a); ctx.lineTo(len + 3, 3 * a);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
+
+    // 10. FOLDED KATANA — Precision iaijutsu white/crimson origami slash + paper diamonds!
+    if (wid === 'folded_katana') {
+      const outer = R * (0.9 + easeOut * 0.14);
+      ctx.globalAlpha = a;
+      // Clean razor ink stroke + ivory paper blade ribbon
+      drawCrescent(outer + 3, 28 * a, sweepStart, sweepEnd, '#18181b');
+      drawCrescent(outer, 20 * a, sweepStart, sweepEnd, '#fff1f2');
+      drawCrescent(outer - 3, 9 * a, sweepStart, sweepEnd, '#e11d48');
+      drawCrescent(outer - 1, 3.8 * a, sweepStart, sweepEnd, '#ffffff');
+      // Folded origami diamond confetti drifting outward
+      for (let i = 0; i < 7; i++) {
+        const f = i / 6;
+        const da = -half + sl.arcWidth * f;
+        const dr = outer * (0.76 + easeOut * 0.34) + (i % 2 === 0 ? 8 : -10);
+        const dx = Math.cos(da) * dr;
+        const dy = Math.sin(da) * dr;
+        ctx.save();
+        ctx.translate(dx, dy);
+        ctx.rotate(da + p * 3 + i);
+        ctx.fillStyle = i % 2 === 0 ? '#fff1f2' : '#fb7185';
+        ctx.strokeStyle = '#18181b';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(0, -6 * a);
+        ctx.lineTo(4.5 * a, 0);
+        ctx.lineTo(0, 6 * a);
+        ctx.lineTo(-4.5 * a, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.restore();
+      return;
+    }
+
+    // 11. KABUTO FAN — Layered billowing crimson/ivory wind-wave gusts + curling ribbons!
+    if (wid === 'kabuto_fan') {
+      ctx.globalAlpha = a * 0.94;
+      for (let layer = 0; layer < 3; layer++) {
+        const lr = R * (0.52 + layer * 0.22 + easeOut * 0.16);
+        const col = layer === 2 ? '#fff1f2' : layer === 1 ? '#fb7185' : '#e11d48';
+        drawCrescent(lr, (16 + layer * 4) * a, sweepStart, sweepEnd, col);
+      }
+      // Swirling wind streaks shooting forward
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2.6 * a;
+      for (let i = -2; i <= 2; i++) {
+        const wa = i * (half * 0.38);
+        const r1 = R * (0.38 + p * 0.28);
+        const r2 = r1 + 26 * a;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(wa) * r1, Math.sin(wa) * r1);
+        ctx.quadraticCurveTo(
+          Math.cos(wa + 0.12 * sd) * ((r1 + r2) * 0.5),
+          Math.sin(wa + 0.12 * sd) * ((r1 + r2) * 0.5),
+          Math.cos(wa) * r2,
+          Math.sin(wa) * r2
+        );
+        ctx.stroke();
+      }
+      ctx.restore();
+      return;
+    }
+
+    // 12. ANCHOR FLAIL — Heavy chain sweep + teal sea-spray wave + iron anchor head flash!
+    if (wid === 'anchor_flail') {
+      const outer = R * (0.85 + easeOut * 0.12);
+      ctx.globalAlpha = a;
+      // Frothy teal ocean wake crescent
+      drawCrescent(outer, 34 * a, sweepStart, sweepEnd, '#0f766e', '#14161a', 2.2);
+      drawCrescent(outer - 4, 18 * a, sweepStart, sweepEnd, '#2dd4bf');
+      drawCrescent(outer - 1, 6.5 * a, sweepStart, sweepEnd, '#ccfbf1');
+      // Segmented steel chain sweeping out to tip anchor
+      const tipX = Math.cos(tipAng) * (outer * 0.92);
+      const tipY = Math.sin(tipAng) * (outer * 0.92);
+      ctx.strokeStyle = '#18181b';
+      ctx.lineWidth = 6.5;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(tipX, tipY);
+      ctx.stroke();
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 3.2;
+      ctx.setLineDash([7, 5]);
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(tipX, tipY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      // Bold sweeping anchor head flash at tip
+      ctx.save();
+      ctx.translate(tipX, tipY);
+      ctx.rotate(tipAng);
+      ctx.fillStyle = '#475569';
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(-10, -16);
+      ctx.quadraticCurveTo(18, 0, -10, 16);
+      ctx.lineTo(-2, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+      ctx.restore();
+      return;
+    }
+
+    // 13. MIC STAND SCYTHE — Electric neon equalizer wave arc + pulsing soundbars!
+    if (wid === 'mic_stand_scythe') {
+      const outer = R * (0.86 + easeOut * 0.14);
+      ctx.globalAlpha = a;
+      drawCrescent(outer + 4, 34 * a, sweepStart, sweepEnd, '#1e1b4b');
+      drawCrescent(outer, 22 * a, sweepStart, sweepEnd, '#e879f9', '#18181b', 2);
+      drawCrescent(outer - 5, 11 * a, sweepStart, sweepEnd, '#38bdf8');
+      drawCrescent(outer - 2, 4 * a, sweepStart, sweepEnd, '#fdf4ff');
+      // Pulsing neon equalizer bars radiating off the sweep
+      for (let i = 0; i < 8; i++) {
+        const f = i / 7;
+        const ba = -half + sl.arcWidth * f;
+        const bh = (10 + Math.abs(Math.sin(i * 1.9 + p * 8)) * 18) * a;
+        const r1 = outer * 0.92;
+        ctx.strokeStyle = i % 2 === 0 ? '#f472b6' : '#38bdf8';
+        ctx.lineWidth = 4.5 * a;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(ba) * r1, Math.sin(ba) * r1);
+        ctx.lineTo(Math.cos(ba) * (r1 + bh), Math.sin(ba) * (r1 + bh));
+        ctx.stroke();
+      }
+      ctx.restore();
+      return;
+    }
+
+    // 14. MAGMA BORE DRILL — Swirling incandescent helical cone + vortex rings!
+    if (wid === 'magma_bore_drill') {
+      const len = R * (0.58 + easeOut * 0.5);
+      ctx.globalAlpha = a;
+      // Glowing outer magma thrust cone
+      ctx.fillStyle = '#ea580c';
+      ctx.strokeStyle = '#18181b';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(0, -24 * a);
+      ctx.lineTo(len, 0);
+      ctx.lineTo(0, 24 * a);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // White-hot drill core
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.moveTo(4, -10 * a);
+      ctx.lineTo(len * 0.92, 0);
+      ctx.lineTo(4, 10 * a);
+      ctx.closePath();
+      ctx.fill();
+      // Spinning helical spiral bands along cone
+      for (let k = 0; k < 4; k++) {
+        const frac = (k * 0.23 + p * 0.65) % 1;
+        const rx = frac * len * 0.88;
+        const rh = (1 - frac) * 26 * a + 4;
+        ctx.strokeStyle = k % 2 === 0 ? '#fef08a' : '#f97316';
+        ctx.lineWidth = 4 * a;
+        ctx.beginPath();
+        ctx.ellipse(rx, 0, 5.5 * a, rh, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      // Flying molten sparks
+      ctx.fillStyle = '#fef08a';
+      for (let k = 0; k < 6; k++) {
+        const sy = (k % 2 === 0 ? 1 : -1) * (10 + k * 4.5 + p * 12);
+        ctx.beginPath();
+        ctx.arc(len * (0.3 + k * 0.11), sy, 3.2 * a, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+      return;
+    }
+
+    // 15. SEISMIC FAULT HAMMER — Jagged tectonic magma slam + flying obsidian shards!
+    if (wid === 'seismic_fault_hammer') {
+      const ix = R * 0.6;
+      const blastR = R * (0.48 + easeOut * 0.56);
+      ctx.globalAlpha = a;
+      // Heavy sweeping trail
+      drawCrescent(R * 0.82, 32 * a, -half * 0.9 * sd, 0.25 * sd, '#44403c', '#f97316', 2);
+      ctx.save();
+      ctx.translate(ix, 0);
+      // Molten ring shockwave
+      ctx.strokeStyle = '#f97316';
+      ctx.lineWidth = 11 * a;
+      ctx.beginPath();
+      ctx.arc(0, 0, blastR * 0.8, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = '#fef08a';
+      ctx.lineWidth = 4 * a;
+      ctx.beginPath();
+      ctx.arc(0, 0, blastR * 0.9, 0, Math.PI * 2);
+      ctx.stroke();
+      // Glowing lava fault cracks
+      for (let k = 0; k < 8; k++) {
+        const ca = (Math.PI * 2 * k) / 8 + 0.15;
+        ctx.strokeStyle = '#f97316';
+        ctx.lineWidth = 5.5 * a;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(Math.cos(ca + 0.14) * blastR * 0.56, Math.sin(ca + 0.14) * blastR * 0.56);
+        ctx.lineTo(Math.cos(ca - 0.1) * blastR, Math.sin(ca - 0.1) * blastR);
+        ctx.stroke();
+        ctx.strokeStyle = '#fef08a';
+        ctx.lineWidth = 2 * a;
+        ctx.stroke();
+      }
+      // Flying obsidian rock shards
+      ctx.fillStyle = '#292524';
+      ctx.strokeStyle = '#f97316';
+      ctx.lineWidth = 1.6;
+      for (let k = 0; k < 6; k++) {
+        const ca = (Math.PI * 2 * k) / 6 + p * 0.7;
+        const cr = blastR * (0.55 + (k % 2) * 0.3);
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(ca) * cr, Math.sin(ca) * cr - 7 * a);
+        ctx.lineTo(Math.cos(ca) * cr + 6 * a, Math.sin(ca) * cr + 4 * a);
+        ctx.lineTo(Math.cos(ca) * cr - 6 * a, Math.sin(ca) * cr + 3 * a);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.restore();
+      ctx.restore();
+      return;
+    }
+
+    // Rich multi-layered fallback crescent (never a plain bent line!)
+    const outer = R * (0.82 + easeOut * 0.14 + (tier - 1) * 0.03);
+    ctx.globalAlpha = a;
+    drawCrescent(outer, 28 * a, sweepStart, sweepEnd, sl.color, '#14161a', 2.2);
+    drawCrescent(outer - 4, 14 * a, sweepStart, sweepEnd, sl.accent);
+    drawCrescent(outer - 2, 5 * a, sweepStart, sweepEnd, '#ffffff');
     ctx.restore();
   }
 
   private drawProjectile(ctx: CanvasRenderingContext2D, pr: Projectile) {
     ctx.save();
     ctx.translate(pr.x, pr.y);
+    const velAng = Math.atan2(pr.vy, pr.vx);
+    const t = this.runTimeSec;
+
+    // 0. 8 SIGNATURE EXPANSION: Ultra-detailed custom projectile models!
+    if (this.drawSignatureProjectile(ctx, pr, velAng, t)) {
+      ctx.restore();
+      return;
+    }
+
+    // 1. ROARING ANIMATED FIRE FLAME — evolves visibly across Flamethrower Tiers I → IV!
+    if (pr.isFireFlame || pr.weaponId === 'flamethrower' || pr.weaponId === 'dragon_pepper' || pr.weaponId === 'magma_ring') {
+      const lifeRatio = clamp(pr.life / 0.6, 0.25, 1);
+      const fTier = pr.weaponId === 'flamethrower' ? (pr.weaponTier ?? 1) : 1;
+      const tierScale = fTier === 4 ? 1.24 : fTier === 3 ? 1.14 : fTier === 2 ? 1.07 : 1.0;
+      const r = pr.radius * (0.9 + (1 - lifeRatio) * 0.72) * tierScale;
+      ctx.rotate(velAng);
+
+      // Tier-specific flame palettes: T1 orange-red | T2 golden-amber | T3 blue plasma | T4 solar violet-white-gold
+      const stop0 = fTier === 4 ? '#ffffff' : fTier === 3 ? '#f0f9ff' : '#fffbeb';
+      const stop1 = fTier === 4 ? '#fef08a' : fTier === 3 ? '#7dd3fc' : fTier === 2 ? '#fde047' : '#fde047';
+      const stop2 = fTier === 4 ? '#e879f9' : fTier === 3 ? '#0284c7' : fTier === 2 ? '#f59e0b' : '#f97316';
+      const stop3 = fTier === 4 ? '#6b21a8' : fTier === 3 ? '#1e3a8a' : fTier === 2 ? '#ea580c' : '#dc2626';
+      const stop4 = fTier === 4 ? 'rgba(88,28,135,0)' : fTier === 3 ? 'rgba(23,37,84,0)' : 'rgba(153,27,27,0)';
+      const tongueFill = fTier === 4 ? 'rgba(232,121,249,0.88)' : fTier === 3 ? 'rgba(56,189,248,0.88)' : fTier === 2 ? 'rgba(251,191,36,0.88)' : 'rgba(249,115,22,0.85)';
+      const sparkFill = fTier === 4 ? '#fef9c3' : fTier === 3 ? '#bae6fd' : '#fde047';
+
+      // Tier III–IV outer plasma heat halo
+      if (fTier >= 3) {
+        ctx.fillStyle = fTier === 4 ? 'rgba(217,70,239,0.22)' : 'rgba(56,189,248,0.22)';
+        ctx.beginPath();
+        ctx.ellipse(-r * 0.25, 0, r * 2.05, r * 1.4, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Main billowing radial gradient plume
+      const fg = ctx.createRadialGradient(r * 0.2, 0, r * 0.08, -r * 0.15, 0, r * 1.48);
+      fg.addColorStop(0, stop0);
+      fg.addColorStop(0.28, stop1);
+      fg.addColorStop(0.58, stop2);
+      fg.addColorStop(0.84, stop3);
+      fg.addColorStop(1, stop4);
+      ctx.fillStyle = fg;
+      ctx.beginPath();
+      ctx.ellipse(-r * 0.25, Math.sin(t * 32 + pr.x * 0.1) * 2.5, r * 1.58, r * 1.08, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Dynamic trailing flame tongues (1 for T1, wide waving for T2, forked double for T3, triple solar roar for T4!)
+      const tongueCount = fTier === 4 ? 3 : fTier === 3 ? 2 : 1;
+      for (let ti = 0; ti < tongueCount; ti++) {
+        const yOff = tongueCount === 1 ? 0 : (ti - (tongueCount - 1) / 2) * r * 0.52;
+        const tailW = r * ((fTier >= 2 ? 1.45 : 1.2) + Math.sin(t * 38 + pr.y * 0.1 + ti * 1.9) * 0.45);
+        ctx.fillStyle = ti === 1 && fTier === 4 ? '#fef08a' : tongueFill;
+        ctx.beginPath();
+        ctx.moveTo(r * 0.65, yOff * 0.35);
+        ctx.quadraticCurveTo(0, yOff - r * 0.85, -tailW * 1.32, yOff + Math.sin(t * 40 + pr.x + ti * 2) * r * 0.42);
+        ctx.quadraticCurveTo(0, yOff + r * 0.85, r * 0.65, yOff * 0.35);
+        ctx.fill();
+      }
+
+      // Tier IV crackling shock-ring ripple around the leading flame head
+      if (fTier === 4) {
+        ctx.strokeStyle = 'rgba(254,249,195,0.72)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(r * 0.15, 0, r * 0.68, r * 0.92, 0, -Math.PI * 0.5, Math.PI * 0.5);
+        ctx.stroke();
+      }
+
+      // Incandescent inner core
+      ctx.fillStyle = fTier === 4 ? '#ffffff' : fTier === 3 ? '#e0f2fe' : '#fef9c3';
+      ctx.beginPath();
+      ctx.ellipse(r * 0.24, 0, r * (0.48 + (fTier - 1) * 0.05), r * (0.34 + (fTier - 1) * 0.04), 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Trailing ember/plasma sparks on Tier II+
+      if (fTier >= 2) {
+        const sparks = fTier === 4 ? 3 : fTier === 3 ? 2 : 1;
+        ctx.fillStyle = sparkFill;
+        for (let si = 0; si < sparks; si++) {
+          const sx = -r * (0.8 + si * 0.45) - Math.sin(t * 28 + si * 3 + pr.x) * 4;
+          const sy = Math.cos(t * 24 + si * 2.4 + pr.y) * r * 0.72;
+          ctx.beginPath();
+          ctx.arc(sx, sy, 2.2 + (fTier === 4 ? 0.9 : 0), 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      ctx.restore();
+      return;
+    }
+
+    // 2. GLOSSY ARCING GASOLINE STREAM (Can of Gasoline)
+    if (pr.isFuelPour || pr.weaponId === 'can_of_gasoline') {
+      ctx.rotate(velAng);
+      ctx.fillStyle = '#1c1917';
+      ctx.strokeStyle = '#d97706';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(pr.radius * 1.25, 0);
+      ctx.quadraticCurveTo(0, -pr.radius * 0.95, -pr.radius * 1.4, 0);
+      ctx.quadraticCurveTo(0, pr.radius * 0.95, pr.radius * 1.25, 0);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#fbbf24';
+      ctx.beginPath();
+      ctx.ellipse(pr.radius * 0.25, -pr.radius * 0.2, pr.radius * 0.52, pr.radius * 0.22, -0.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
+
+    // 3. DETAILED CORKED GLASS POTIONS (Brewster's 4 exclusive potions)
+    if (pr.isPotion || pr.weaponId === 'healing_potion' || pr.weaponId === 'acid_flask' || pr.weaponId === 'frost_vial' || pr.weaponId === 'volatile_brew') {
+      ctx.rotate((pr.spin ?? 0) * 1.4);
+      const liq = pr.weaponId === 'healing_potion'
+        ? '#22c55e'
+        : pr.weaponId === 'acid_flask'
+          ? '#84cc16'
+          : pr.weaponId === 'frost_vial'
+            ? '#0ea5e9'
+            : (pr.brewMode === 0 ? '#f97316' : pr.brewMode === 1 ? '#facc15' : '#a855f7');
+      // Cork stopper & neck
+      ctx.fillStyle = '#b45309';
+      ctx.strokeStyle = '#18181b';
+      ctx.lineWidth = 1.8;
+      ctx.fillRect(-3.5, -pr.radius - 6, 7, 5);
+      ctx.strokeRect(-3.5, -pr.radius - 6, 7, 5);
+      // Glass bulb
+      ctx.fillStyle = '#e0f2fe';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(0, 1, pr.radius + 1.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Sloshing liquid interior
+      ctx.fillStyle = liq;
+      ctx.beginPath();
+      ctx.arc(0, 1, pr.radius - 0.6, -0.2, Math.PI + 0.2);
+      ctx.closePath();
+      ctx.fill();
+      // Glossy glass highlight + cross/spark emblem
+      ctx.fillStyle = 'rgba(255,255,255,0.82)';
+      ctx.beginPath();
+      ctx.ellipse(-pr.radius * 0.38, -pr.radius * 0.22, 2.5, 4.5, -0.35, 0, Math.PI * 2);
+      ctx.fill();
+      if (pr.weaponId === 'healing_potion') {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(-1.5, -1, 3, 7);
+        ctx.fillRect(-3.5, 1, 7, 3);
+      }
+      ctx.restore();
+      return;
+    }
+
+    // 4. PLAYING CARDS
     if (pr.weaponId === 'deck_of_cards') {
-      // Spinning crisp suit playing card projectile!
       const suitIdx = pr.cardSuit ?? 0;
       const suits = ['♠', '♥', '♦', '♣'];
       const isRed = suitIdx === 1 || suitIdx === 2;
@@ -10020,7 +13444,6 @@ export class MelonCatEngine {
       ctx.textBaseline = 'middle';
       ctx.fillText(suits[suitIdx], 0, 0.5);
     } else if (pr.weaponId === 'volleyball') {
-      // Crisp rotating stitched white & pink Volleyball!
       ctx.rotate((pr.spin ?? 0) * 1.4);
       ctx.fillStyle = '#fff5f9';
       ctx.strokeStyle = '#47152e';
@@ -10043,24 +13466,149 @@ export class MelonCatEngine {
       ctx.moveTo(-pr.radius * 0.8, -pr.radius * 0.45);
       ctx.quadraticCurveTo(0, 0, pr.radius * 0.8, pr.radius * 0.45);
       ctx.stroke();
-    } else if (pr.boomerang) {
-      ctx.rotate(pr.spin ?? 0);
+    } else if (pr.weaponId === 'water_balloon') {
+      ctx.rotate(velAng);
+      ctx.fillStyle = '#38bdf8';
+      ctx.strokeStyle = '#0c4a6e';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, pr.radius * 1.18, pr.radius * 0.92, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#0284c7';
+      ctx.beginPath();
+      ctx.moveTo(-pr.radius * 1.05, 0);
+      ctx.lineTo(-pr.radius * 1.5, -4);
+      ctx.lineTo(-pr.radius * 1.5, 4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = 'rgba(224,242,254,0.9)';
+      ctx.beginPath();
+      ctx.ellipse(pr.radius * 0.25, -pr.radius * 0.3, pr.radius * 0.42, pr.radius * 0.18, -0.3, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (pr.weaponId === 'frost_wand') {
+      // Faceted glacial shard crystal
+      ctx.rotate(velAng);
+      ctx.fillStyle = '#7dd3fc';
+      ctx.strokeStyle = '#0c4a6e';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(pr.radius * 1.55, 0);
+      ctx.lineTo(0, -pr.radius * 0.72);
+      ctx.lineTo(-pr.radius * 1.35, 0);
+      ctx.lineTo(0, pr.radius * 0.72);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#f0f9ff';
+      ctx.beginPath();
+      ctx.moveTo(pr.radius * 1.1, 0);
+      ctx.lineTo(-pr.radius * 0.4, -pr.radius * 0.28);
+      ctx.lineTo(-pr.radius * 0.4, pr.radius * 0.28);
+      ctx.closePath();
+      ctx.fill();
+    } else if (pr.weaponId === 'laser_cucumber' || pr.weaponId === 'prism_beam') {
+      ctx.rotate(velAng);
+      ctx.fillStyle = pr.color;
+      ctx.globalAlpha = 0.38;
+      ctx.beginPath();
+      ctx.roundRect(-pr.radius * 2.2, -pr.radius * 0.9, pr.radius * 4.4, pr.radius * 1.8, pr.radius);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = pr.color;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(-pr.radius * 1.7, -pr.radius * 0.45, pr.radius * 3.4, pr.radius * 0.9, pr.radius * 0.5);
+      ctx.fill();
+      ctx.stroke();
+    } else if (pr.weaponId === 'seed_rifle' || pr.weaponId === 'juice_smg' || pr.weaponId === 'golden_minigun' || pr.weaponId === 'pulp_shotgun') {
+      // Aerodynamic pointed seed/brass tracer bullet with motion streak
+      ctx.rotate(velAng);
+      ctx.strokeStyle = pr.accent;
+      ctx.globalAlpha = 0.55;
+      ctx.lineWidth = pr.radius * 0.9;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-pr.radius * 2.4, 0);
+      ctx.lineTo(-pr.radius * 0.3, 0);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = pr.color;
+      ctx.strokeStyle = '#18181b';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(pr.radius * 1.35, 0);
+      ctx.quadraticCurveTo(0, -pr.radius * 0.85, -pr.radius * 1.05, -pr.radius * 0.55);
+      ctx.lineTo(-pr.radius * 1.05, pr.radius * 0.55);
+      ctx.quadraticCurveTo(0, pr.radius * 0.85, pr.radius * 1.35, 0);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#fef9c3';
+      ctx.beginPath();
+      ctx.arc(pr.radius * 0.25, -pr.radius * 0.16, pr.radius * 0.24, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (pr.weaponId === 'seed_mortar' || pr.weaponId === 'rivet_flak') {
+      // Heavy riveted steel explosive shell with glowing fuse
+      ctx.rotate(velAng);
+      ctx.fillStyle = '#334155';
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.roundRect(-pr.radius * 1.15, -pr.radius * 0.85, pr.radius * 2.3, pr.radius * 1.7, pr.radius * 0.7);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#f97316';
+      ctx.fillRect(-pr.radius * 0.25, -pr.radius * 0.8, pr.radius * 0.5, pr.radius * 1.6);
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.arc(-pr.radius * 1.25, 0, pr.radius * 0.48, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (pr.weaponId === 'runic_orbiter' || pr.weaponId === 'soul_lantern') {
+      // Glowing runic energy orb with orbiting sigil ring
+      ctx.strokeStyle = pr.accent;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, pr.radius * 1.5, pr.radius * 0.6, t * 5 + pr.x * 0.02, 0, Math.PI * 2);
+      ctx.stroke();
+      const rg = ctx.createRadialGradient(0, 0, 1, 0, 0, pr.radius * 1.15);
+      rg.addColorStop(0, '#ffffff');
+      rg.addColorStop(0.45, pr.color);
+      rg.addColorStop(1, 'rgba(88,28,135,0)');
+      ctx.fillStyle = rg;
+      ctx.beginPath();
+      ctx.arc(0, 0, pr.radius * 1.15, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (pr.boomerang || pr.weaponId === 'sawblade_yoyo') {
+      ctx.rotate((pr.spin ?? 0) * 2.2);
       ctx.fillStyle = pr.color;
       ctx.strokeStyle = pr.accent;
-      ctx.lineWidth = 2.5;
+      ctx.lineWidth = 2.4;
       ctx.beginPath();
-      for (let i = 0; i < 8; i++) {
-        const ang = (Math.PI * 2 * i) / 8;
-        const r = i % 2 === 0 ? pr.radius + 4 : pr.radius - 2;
-        if (i === 0) ctx.moveTo(Math.cos(ang) * r, Math.sin(ang) * r);
-        else ctx.lineTo(Math.cos(ang) * r, Math.sin(ang) * r);
+      for (let i = 0; i < 12; i++) {
+        const ang = (Math.PI * 2 * i) / 12;
+        const rr = i % 2 === 0 ? pr.radius + 5 : pr.radius - 2;
+        if (i === 0) ctx.moveTo(Math.cos(ang) * rr, Math.sin(ang) * rr);
+        else ctx.lineTo(Math.cos(ang) * rr, Math.sin(ang) * rr);
       }
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
-    } else {
+      ctx.fillStyle = '#18181b';
+      ctx.beginPath();
+      ctx.arc(0, 0, Math.max(2.5, pr.radius * 0.35), 0, Math.PI * 2);
+      ctx.fill();
+    } else if (!pr.fromPlayer) {
+      // Menacing layered enemy orb with directional tail & glowing inner pupil
+      ctx.rotate(velAng);
       ctx.fillStyle = pr.color;
-      ctx.strokeStyle = '#181a1c';
+      ctx.globalAlpha = 0.35;
+      ctx.beginPath();
+      ctx.ellipse(-pr.radius * 0.9, 0, pr.radius * 1.4, pr.radius * 0.72, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = pr.color;
+      ctx.strokeStyle = '#18181b';
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.arc(0, 0, pr.radius, 0, Math.PI * 2);
@@ -10068,7 +13616,30 @@ export class MelonCatEngine {
       ctx.stroke();
       ctx.fillStyle = pr.accent;
       ctx.beginPath();
-      ctx.arc(-pr.radius * 0.25, -pr.radius * 0.25, pr.radius * 0.35, 0, Math.PI * 2);
+      ctx.arc(pr.radius * 0.18, 0, pr.radius * 0.45, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      // Detailed turret/structure/slingshot bolt with glowing trail & crisp highlight
+      ctx.rotate(velAng);
+      ctx.strokeStyle = pr.color;
+      ctx.globalAlpha = 0.4;
+      ctx.lineWidth = pr.radius * 1.2;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-pr.radius * 1.8, 0);
+      ctx.lineTo(0, 0);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = pr.color;
+      ctx.strokeStyle = '#181a1c';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, pr.radius * 1.25, pr.radius * 0.88, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = pr.accent;
+      ctx.beginPath();
+      ctx.arc(pr.radius * 0.28, -pr.radius * 0.22, pr.radius * 0.34, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.restore();
@@ -10192,8 +13763,11 @@ export class MelonCatEngine {
         vsReady: p.vsReady,
         morphBossId: p.morphBossId ?? null,
         morphTimer: p.morphTimer ?? 0,
-        morphDuration: p.morphDuration ?? 17.5,
+        morphDuration: p.morphDuration ?? 10.0,
         morphUsedThisWave: Boolean(p.morphUsedThisWave),
+        fueled: (p.fueledTimer ?? 0) > 0,
+        burning: (p.burnTimer ?? 0) > 0,
+        doubleBurning: Boolean(p.burnIsDouble),
       };
     });
 
@@ -10243,6 +13817,7 @@ export class MelonCatEngine {
         playerCount: this.lobby.playerCount,
         danger: this.lobby.danger,
         slots: this.lobby.slots.map((s) => ({ ...s })),
+        customTeams: [...this.lobby.customTeams] as [0 | 1, 0 | 1, 0 | 1, 0 | 1],
       },
       recentUnlocks: [...this.recentUnlocks],
       runTimeSec: this.runTimeSec,
@@ -10253,6 +13828,7 @@ export class MelonCatEngine {
         unlockedCharacters: [...this.save.unlockedCharacters],
         bestWaves: { ...this.save.bestWaves },
         bestDangerByChar: { ...this.save.bestDangerByChar },
+        bestWinBadgeByChar: { ...(this.save.bestWinBadgeByChar ?? {}) },
       },
       activeSaveSlot: this.activeSaveSlot,
       saveSlotSummaries: getSaveSlotSummaries(),
@@ -10265,5 +13841,604 @@ export class MelonCatEngine {
       vsArenaScale: this.arenaScaleMult,
       inflationMult: getShopInflationMult(this.wave),
     });
+  }
+
+  // ---- 8 SIGNATURE EXPANSION: ULTRA-DETAILED RENDERERS ----
+
+  private drawSignatureWorldEffects(ctx: CanvasRenderingContext2D) {
+    const t = this.runTimeSec;
+
+    // 1. Chrono-Chef Brass Oven Timer Domes
+    for (const dm of this.ovenDomes) {
+      const prog = 1 - Math.max(0, dm.timer / dm.maxTimer);
+      ctx.save();
+      ctx.translate(dm.x, dm.y);
+      const grad = ctx.createRadialGradient(0, 0, dm.radius * 0.15, 0, 0, dm.radius);
+      grad.addColorStop(0, `rgba(254, 240, 138, ${0.18 + prog * 0.2})`);
+      grad.addColorStop(0.7, `rgba(249, 115, 22, ${0.22 + prog * 0.25})`);
+      grad.addColorStop(1, `rgba(180, 83, 9, ${0.42 + prog * 0.2})`);
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(0, 0, dm.radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = prog > 0.75 ? '#ef4444' : '#fbbf24';
+      ctx.lineWidth = 4;
+      ctx.stroke();
+      // Clock ticks & rotating hand
+      for (let k = 0; k < 12; k++) {
+        const a = (Math.PI * 2 * k) / 12;
+        ctx.strokeStyle = 'rgba(254, 243, 199, 0.7)';
+        ctx.lineWidth = k % 3 === 0 ? 3 : 1.5;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * (dm.radius - 12), Math.sin(a) * (dm.radius - 12));
+        ctx.lineTo(Math.cos(a) * (dm.radius - 3), Math.sin(a) * (dm.radius - 3));
+        ctx.stroke();
+      }
+      const handAng = -Math.PI / 2 + prog * Math.PI * 2;
+      ctx.strokeStyle = '#fffbeb';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(Math.cos(handAng) * (dm.radius * 0.65), Math.sin(handAng) * (dm.radius * 0.65));
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 2. Tecton Jagged Lava Fissure Lines
+    for (const f of this.fissures) {
+      if (f.trail.length < 2) continue;
+      const ratio = clamp(f.life / f.maxLife, 0.1, 1);
+      ctx.save();
+      ctx.globalAlpha = ratio;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      // Outer obsidian crack
+      ctx.strokeStyle = '#1c1917';
+      ctx.lineWidth = 18;
+      ctx.beginPath();
+      ctx.moveTo(f.trail[0].x, f.trail[0].y);
+      for (let k = 1; k < f.trail.length; k++) ctx.lineTo(f.trail[k].x, f.trail[k].y);
+      ctx.stroke();
+      // Molten orange core
+      ctx.strokeStyle = '#f97316';
+      ctx.lineWidth = 10;
+      ctx.stroke();
+      ctx.strokeStyle = '#fef08a';
+      ctx.lineWidth = 4;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 3. Captain Barnacle Kraken Tentacle Bursts
+    for (const tb of this.tentacleBursts) {
+      const ratio = clamp(tb.life / tb.maxLife, 0, 1);
+      ctx.save();
+      ctx.translate(tb.x, tb.y);
+      ctx.globalAlpha = ratio;
+      const wg = ctx.createRadialGradient(0, 0, 6, 0, 0, tb.radius);
+      wg.addColorStop(0, '#0f172a');
+      wg.addColorStop(0.55, '#0f766e');
+      wg.addColorStop(1, 'rgba(192,132,252,0)');
+      ctx.fillStyle = wg;
+      ctx.beginPath();
+      ctx.arc(0, 0, tb.radius * (0.85 + (1 - ratio) * 0.25), 0, Math.PI * 2);
+      ctx.fill();
+      for (let k = 0; k < 5; k++) {
+        const ang = tb.seed + (Math.PI * 2 * k) / 5 + t * 2.2;
+        const reach = tb.radius * 0.8 * Math.sin(ratio * Math.PI);
+        ctx.strokeStyle = '#1e1b4b';
+        ctx.lineWidth = 12;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.quadraticCurveTo(
+          Math.cos(ang + 0.5) * reach * 0.55,
+          Math.sin(ang + 0.5) * reach * 0.55 - 12,
+          Math.cos(ang) * reach,
+          Math.sin(ang) * reach - 20
+        );
+        ctx.stroke();
+        ctx.strokeStyle = k % 2 === 0 ? '#a855f7' : '#2dd4bf';
+        ctx.lineWidth = 6.5;
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // 4. Solaris Prism Floating Golden Satellites & Bone-DJ Neon Backup Skeleton Dancers
+    for (const p of this.players) {
+      if (!p.alive) continue;
+      if (p.prismNodes) {
+        for (const node of p.prismNodes) {
+          ctx.save();
+          ctx.translate(node.x, node.y);
+          ctx.rotate(t * 2.4 + node.ang);
+          const pg = ctx.createRadialGradient(0, 0, 2, 0, 0, 22);
+          pg.addColorStop(0, 'rgba(255,255,255,0.95)');
+          pg.addColorStop(0.5, 'rgba(253,224,71,0.5)');
+          pg.addColorStop(1, 'rgba(56,189,248,0)');
+          ctx.fillStyle = pg;
+          ctx.beginPath();
+          ctx.arc(0, 0, 22, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#e0f2fe';
+          ctx.strokeStyle = '#f59e0b';
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          ctx.moveTo(0, -14);
+          ctx.lineTo(11, 0);
+          ctx.lineTo(0, 14);
+          ctx.lineTo(-11, 0);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = '#f472b6';
+          ctx.beginPath();
+          ctx.moveTo(0, -14);
+          ctx.lineTo(11, 0);
+          ctx.lineTo(0, 0);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+      if ((p.dancerCount ?? 0) > 0) {
+        const count = p.dancerCount ?? 0;
+        const hot = (p.dancerOverdriveTimer ?? 0) > 0;
+        for (let k = 0; k < count; k++) {
+          const ang = t * (hot ? 3.8 : 2.2) + (Math.PI * 2 * k) / count;
+          const sx = p.x + Math.cos(ang) * 58;
+          const sy = p.y + Math.sin(ang) * 58 + Math.sin(t * 9 + k) * 4;
+          ctx.save();
+          ctx.translate(sx, sy);
+          // Neon skull dancer + glowsticks
+          ctx.strokeStyle = hot ? '#38bdf8' : '#e879f9';
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.moveTo(-10, -2); ctx.lineTo(-16, -12 + Math.sin(t * 14 + k) * 4);
+          ctx.moveTo(10, -2); ctx.lineTo(16, -12 - Math.sin(t * 14 + k) * 4);
+          ctx.stroke();
+          ctx.fillStyle = '#f8fafc';
+          ctx.strokeStyle = '#18181b';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(0, -4, 9, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = hot ? '#38bdf8' : '#e879f9';
+          ctx.beginPath();
+          ctx.arc(-3, -5, 2.2, 0, Math.PI * 2);
+          ctx.arc(3, -5, 2.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#f8fafc';
+          ctx.fillRect(-5, 4, 10, 6);
+          ctx.restore();
+        }
+      }
+    }
+  }
+
+  private drawSignatureCharacterOverlay(
+    ctx: CanvasRenderingContext2D,
+    p: PlayerState,
+    def: CharacterDef,
+    drawW: number,
+    drawH: number,
+    bs: number
+  ) {
+    const t = this.runTimeSec;
+    // Active transform visual overrides
+    if ((p.burrowTimer ?? 0) > 0) {
+      ctx.fillStyle = '#78350f';
+      ctx.strokeStyle = '#f97316';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.ellipse(0, drawH * 0.16, drawW * 0.62, drawH * 0.34, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      return;
+    }
+    if ((p.craneDashTimer ?? 0) > 0) {
+      ctx.fillStyle = '#fff1f2';
+      ctx.strokeStyle = '#e11d48';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(22, 0); ctx.lineTo(-10, -18); ctx.lineTo(-2, 0); ctx.lineTo(-10, 18); ctx.closePath();
+      ctx.fill(); ctx.stroke();
+      return;
+    }
+
+    switch (def.accessory.badgeType) {
+      case 'conductor_vex': {
+        // Golden treble halo + velvet tailcoat collar
+        ctx.strokeStyle = '#fbbf24';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.ellipse(0, -drawH * 0.48, 16 * bs, 5 * bs, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = '#312e81';
+        ctx.strokeStyle = '#fbbf24';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(-drawW * 0.38, drawH * 0.08);
+        ctx.lineTo(drawW * 0.38, drawH * 0.08);
+        ctx.lineTo(drawW * 0.44, drawH * 0.42);
+        ctx.lineTo(0, drawH * 0.24);
+        ctx.lineTo(-drawW * 0.44, drawH * 0.42);
+        ctx.closePath();
+        ctx.fill(); ctx.stroke();
+        // Bowtie
+        ctx.fillStyle = '#e11d48';
+        ctx.beginPath(); ctx.arc(0, drawH * 0.14, 4.5, 0, Math.PI * 2); ctx.fill();
+        break;
+      }
+      case 'magneto_pup': {
+        const isNorth = p.magnetPolarity !== 'south';
+        const magCol = isNorth ? '#38bdf8' : '#f43f5e';
+        // Dual orbiting N/S horseshoe magnets
+        for (const side of [-1, 1]) {
+          const mx = side * (drawW * 0.54);
+          const my = Math.sin(t * 4 + side) * 4;
+          ctx.strokeStyle = magCol;
+          ctx.lineWidth = 4.2;
+          ctx.beginPath();
+          ctx.arc(mx, my, 8 * bs, Math.PI * 0.25, Math.PI * 1.75);
+          ctx.stroke();
+        }
+        // Metallic visor band
+        ctx.fillStyle = '#1e293b';
+        ctx.strokeStyle = magCol;
+        ctx.lineWidth = 2;
+        ctx.fillRect(-drawW * 0.36, -drawH * 0.28, drawW * 0.72, 9);
+        ctx.strokeRect(-drawW * 0.36, -drawH * 0.28, drawW * 0.72, 9);
+        break;
+      }
+      case 'origami_ronin': {
+        // Pleated white samurai kabuto hat + crimson crest
+        ctx.fillStyle = '#fff1f2';
+        ctx.strokeStyle = '#18181b';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(0, -drawH * 0.62);
+        ctx.lineTo(drawW * 0.52, -drawH * 0.22);
+        ctx.lineTo(-drawW * 0.52, -drawH * 0.22);
+        ctx.closePath();
+        ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#e11d48';
+        ctx.beginPath();
+        ctx.moveTo(0, -drawH * 0.56);
+        ctx.lineTo(7, -drawH * 0.34);
+        ctx.lineTo(-7, -drawH * 0.34);
+        ctx.closePath();
+        ctx.fill();
+        break;
+      }
+      case 'chrono_chef': {
+        // Towering pleated white chef toque hat + brass monocle timer
+        ctx.fillStyle = '#f8fafc';
+        ctx.strokeStyle = '#18181b';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.arc(-8 * bs, -drawH * 0.48, 9 * bs, 0, Math.PI * 2);
+        ctx.arc(0, -drawH * 0.54, 11 * bs, 0, Math.PI * 2);
+        ctx.arc(8 * bs, -drawH * 0.48, 9 * bs, 0, Math.PI * 2);
+        ctx.fill(); ctx.stroke();
+        ctx.fillRect(-13 * bs, -drawH * 0.43, 26 * bs, 12 * bs);
+        ctx.strokeRect(-13 * bs, -drawH * 0.43, 26 * bs, 12 * bs);
+        // Brass monocle
+        ctx.strokeStyle = '#f59e0b';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.arc(9 * bs, -drawH * 0.14, 6 * bs, 0, Math.PI * 2);
+        ctx.stroke();
+        break;
+      }
+      case 'captain_barnacle': {
+        // Gold-trimmed pirate tricorn hat + teal feather
+        ctx.fillStyle = '#1e293b';
+        ctx.strokeStyle = '#fbbf24';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(-drawW * 0.56, -drawH * 0.24);
+        ctx.quadraticCurveTo(0, -drawH * 0.66, drawW * 0.56, -drawH * 0.24);
+        ctx.quadraticCurveTo(0, -drawH * 0.16, -drawW * 0.56, -drawH * 0.24);
+        ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#2dd4bf';
+        ctx.beginPath();
+        ctx.ellipse(drawW * 0.34, -drawH * 0.44, 5 * bs, 11 * bs, 0.55, 0, Math.PI * 2);
+        ctx.fill();
+        // Wave crest under captain during Tidal Surge
+        if ((p.tidalSurgeTimer ?? 0) > 0) {
+          ctx.strokeStyle = '#5eead4';
+          ctx.lineWidth = 5;
+          ctx.beginPath();
+          ctx.arc(0, drawH * 0.2, drawW * 0.68, 0, Math.PI);
+          ctx.stroke();
+        }
+        break;
+      }
+      case 'solaris_prism': {
+        // Radiant spinning golden sun-astrolabe crown
+        ctx.save();
+        ctx.translate(0, -drawH * 0.42);
+        ctx.rotate(t * 1.4);
+        ctx.strokeStyle = '#fde047';
+        ctx.lineWidth = 2.2;
+        for (let k = 0; k < 8; k++) {
+          const a = (Math.PI * 2 * k) / 8;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a) * 8, Math.sin(a) * 8);
+          ctx.lineTo(Math.cos(a) * 16, Math.sin(a) * 16);
+          ctx.stroke();
+        }
+        ctx.restore();
+        break;
+      }
+      case 'bone_dj': {
+        // Neon pulsing DJ headphones + mini vinyl aura
+        const pulse = 1 + Math.sin(t * 12) * 0.1;
+        ctx.strokeStyle = '#e879f9';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(0, -drawH * 0.22, drawW * 0.46, Math.PI, Math.PI * 2);
+        ctx.stroke();
+        for (const side of [-1, 1]) {
+          ctx.fillStyle = side < 0 ? '#38bdf8' : '#e879f9';
+          ctx.strokeStyle = '#18181b';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.ellipse(side * drawW * 0.46, -drawH * 0.16, 6 * pulse, 10 * pulse, 0, 0, Math.PI * 2);
+          ctx.fill(); ctx.stroke();
+        }
+        break;
+      }
+      case 'tecton': {
+        // Riveted iron miner helmet + glowing headlamp + obsidian shoulders
+        ctx.fillStyle = '#44403c';
+        ctx.strokeStyle = '#f97316';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.arc(0, -drawH * 0.24, drawW * 0.44, Math.PI, Math.PI * 2);
+        ctx.closePath();
+        ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#fef08a';
+        ctx.beginPath();
+        ctx.arc(0, -drawH * 0.34, 5.5 * bs, 0, Math.PI * 2);
+        ctx.fill();
+        break;
+      }
+    }
+  }
+
+  private drawSignatureHeldWeapon(ctx: CanvasRenderingContext2D, def: (typeof WEAPONS)[number], kick: number, tier: WeaponTier): boolean {
+    const id = def.id;
+    const tGlow = tier === 4 ? '#fde047' : tier === 3 ? '#38bdf8' : '#18181b';
+    ctx.strokeStyle = tGlow;
+    ctx.lineWidth = 2;
+    switch (id) {
+      case 'metronome_rapier':
+        ctx.fillStyle = '#fbbf24';
+        ctx.fillRect(4 + kick, -2, 34, 4); ctx.strokeRect(4 + kick, -2, 34, 4);
+        ctx.beginPath(); ctx.arc(6 + kick, 0, 6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        return true;
+      case 'bass_trombone':
+        ctx.fillStyle = '#f59e0b';
+        ctx.fillRect(-4 + kick, -4, 24, 8); ctx.strokeRect(-4 + kick, -4, 24, 8);
+        ctx.beginPath(); ctx.moveTo(18 + kick, -4); ctx.lineTo(30 + kick, -12); ctx.lineTo(30 + kick, 12); ctx.lineTo(18 + kick, 4); ctx.closePath();
+        ctx.fill(); ctx.stroke();
+        return true;
+      case 'tesla_violin':
+        ctx.fillStyle = '#7c3aed';
+        ctx.beginPath(); ctx.ellipse(10 + kick, 0, 11, 7, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#fde047'; ctx.fillRect(19 + kick, -1.8, 16, 3.6);
+        return true;
+      case 'grand_pipe_organ':
+        for (let k = 0; k < 4; k++) {
+          ctx.fillStyle = k % 2 === 0 ? '#eab308' : '#fef08a';
+          ctx.fillRect(2 + kick + k * 5.5, -10 - k * 2, 4.5, 20 + k * 2);
+          ctx.strokeRect(2 + kick + k * 5.5, -10 - k * 2, 4.5, 20 + k * 2);
+        }
+        return true;
+      case 'coil_rail_lance':
+        ctx.fillStyle = '#0f172a'; ctx.fillRect(-2 + kick, -5, 36, 10); ctx.strokeRect(-2 + kick, -5, 36, 10);
+        ctx.fillStyle = '#38bdf8'; ctx.fillRect(8 + kick, -2, 26, 4);
+        ctx.fillStyle = '#f59e0b'; for (let k = 0; k < 3; k++) ctx.fillRect(4 + kick + k * 7, -6, 3, 12);
+        return true;
+      case 'scrap_vortex_disc':
+        ctx.fillStyle = '#64748b'; ctx.beginPath(); ctx.arc(14 + kick, 0, 10, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#38bdf8'; ctx.beginPath(); ctx.arc(14 + kick, 0, 4.5, 0, Math.PI * 2); ctx.fill();
+        return true;
+      case 'shuriken_flock':
+        ctx.fillStyle = '#fff1f2'; ctx.strokeStyle = '#e11d48';
+        ctx.beginPath();
+        for (let k = 0; k < 8; k++) {
+          const r = k % 2 === 0 ? 11 : 4; const a = (Math.PI * 2 * k) / 8;
+          if (k === 0) ctx.moveTo(12 + kick + Math.cos(a) * r, Math.sin(a) * r);
+          else ctx.lineTo(12 + kick + Math.cos(a) * r, Math.sin(a) * r);
+        }
+        ctx.closePath(); ctx.fill(); ctx.stroke();
+        return true;
+      case 'paper_crane_swarm':
+        ctx.fillStyle = '#fda4af';
+        ctx.beginPath(); ctx.moveTo(24 + kick, 0); ctx.lineTo(4 + kick, -10); ctx.lineTo(9 + kick, 0); ctx.lineTo(4 + kick, 10); ctx.closePath(); ctx.fill(); ctx.stroke();
+        return true;
+      case 'folded_katana':
+        ctx.fillStyle = '#f8fafc';
+        ctx.beginPath(); ctx.moveTo(2 + kick, -2.5); ctx.lineTo(36 + kick, 0); ctx.lineTo(2 + kick, 2.5); ctx.closePath(); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#e11d48'; ctx.fillRect(-2 + kick, -5, 6, 10);
+        return true;
+      case 'kabuto_fan':
+        ctx.fillStyle = '#f43f5e';
+        ctx.beginPath(); ctx.moveTo(2 + kick, 0); ctx.arc(2 + kick, 0, 22, -0.7, 0.7); ctx.closePath(); ctx.fill(); ctx.stroke();
+        return true;
+      case 'baguette_mortar':
+        ctx.fillStyle = '#d97706'; ctx.beginPath(); ctx.ellipse(14 + kick, 0, 16, 6.5, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        return true;
+      case 'pizza_cutter':
+        ctx.fillStyle = '#ef4444'; ctx.fillRect(-4 + kick, -3, 18, 6); ctx.strokeRect(-4 + kick, -3, 18, 6);
+        ctx.fillStyle = '#e2e8f0'; ctx.beginPath(); ctx.arc(20 + kick, 0, 9.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        return true;
+      case 'anchor_flail':
+        ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(22 + kick, 0); ctx.stroke();
+        ctx.fillStyle = '#475569'; ctx.strokeStyle = tGlow; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(16 + kick, -11); ctx.quadraticCurveTo(30 + kick, 0, 16 + kick, 11); ctx.lineTo(21 + kick, 0); ctx.closePath(); ctx.fill(); ctx.stroke();
+        return true;
+      case 'broadside_cannon':
+        ctx.fillStyle = '#334155'; ctx.fillRect(-4 + kick, -8, 28, 16); ctx.strokeRect(-4 + kick, -8, 28, 16);
+        ctx.fillStyle = '#f59e0b'; ctx.fillRect(21 + kick, -9.5, 4, 19);
+        return true;
+      case 'harpoon_repeater':
+        ctx.fillStyle = '#0d9488'; ctx.fillRect(-2 + kick, -4, 24, 8); ctx.strokeRect(-2 + kick, -4, 24, 8);
+        ctx.fillStyle = '#e2e8f0'; ctx.beginPath(); ctx.moveTo(34 + kick, 0); ctx.lineTo(22 + kick, -5); ctx.lineTo(22 + kick, 5); ctx.closePath(); ctx.fill();
+        return true;
+      case 'kraken_bell':
+        ctx.fillStyle = '#0f766e'; ctx.beginPath(); ctx.arc(12 + kick, 0, 10, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#c084fc'; ctx.beginPath(); ctx.arc(12 + kick, 0, 4.5, 0, Math.PI * 2); ctx.fill();
+        return true;
+      case 'helios_beam_lance':
+        ctx.fillStyle = '#fde047'; ctx.fillRect(2 + kick, -3.5, 32, 7); ctx.strokeRect(2 + kick, -3.5, 32, 7);
+        ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.moveTo(38 + kick, 0); ctx.lineTo(26 + kick, -6); ctx.lineTo(26 + kick, 6); ctx.closePath(); ctx.fill();
+        return true;
+      case 'prism_chakram':
+        ctx.strokeStyle = '#7dd3fc'; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(14 + kick, 0, 10, 0, Math.PI * 2); ctx.stroke();
+        ctx.strokeStyle = '#f472b6'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(14 + kick, 0, 6.5, 0, Math.PI * 2); ctx.stroke();
+        return true;
+      case 'vinyl_disc_launcher':
+        ctx.fillStyle = '#1e1b4b'; ctx.beginPath(); ctx.arc(12 + kick, 0, 11, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#e879f9'; ctx.beginPath(); ctx.arc(12 + kick, 0, 4, 0, Math.PI * 2); ctx.fill();
+        return true;
+      case 'mic_stand_scythe':
+        ctx.fillStyle = '#cbd5e1'; ctx.fillRect(0 + kick, -2, 26, 4); ctx.strokeRect(0 + kick, -2, 26, 4);
+        ctx.fillStyle = '#f472b6'; ctx.beginPath(); ctx.moveTo(24 + kick, -2); ctx.quadraticCurveTo(32 + kick, -14, 16 + kick, -18); ctx.quadraticCurveTo(22 + kick, -8, 20 + kick, -2); ctx.closePath(); ctx.fill(); ctx.stroke();
+        return true;
+      case 'magma_bore_drill':
+        ctx.fillStyle = '#b45309'; ctx.fillRect(-4 + kick, -7, 14, 14); ctx.strokeRect(-4 + kick, -7, 14, 14);
+        ctx.fillStyle = '#f97316'; ctx.beginPath(); ctx.moveTo(10 + kick, -7.5); ctx.lineTo(34 + kick, 0); ctx.lineTo(10 + kick, 7.5); ctx.closePath(); ctx.fill(); ctx.stroke();
+        return true;
+      case 'seismic_fault_hammer':
+        ctx.fillStyle = '#78350f'; ctx.fillRect(-2 + kick, -2.5, 22, 5);
+        ctx.fillStyle = '#292524'; ctx.strokeStyle = '#f97316'; ctx.lineWidth = 2.4;
+        ctx.fillRect(16 + kick, -13, 14, 26); ctx.strokeRect(16 + kick, -13, 14, 26);
+        return true;
+    }
+    return false;
+  }
+
+  private drawSignatureProjectile(ctx: CanvasRenderingContext2D, pr: Projectile, velAng: number, t: number): boolean {
+    const id = pr.weaponId;
+    switch (id) {
+      case 'bass_trombone':
+        ctx.rotate(velAng);
+        ctx.strokeStyle = pr.accent;
+        ctx.lineWidth = 4;
+        for (let k = 0; k < 2; k++) {
+          ctx.beginPath();
+          ctx.arc(-k * 9, 0, pr.radius + k * 4, -1.05, 1.05);
+          ctx.stroke();
+        }
+        return true;
+      case 'tesla_violin':
+        ctx.fillStyle = '#c084fc';
+        ctx.strokeStyle = '#fde047';
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.ellipse(-3, 5, 6, 4.5, -0.3, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(2, 4); ctx.lineTo(2, -10); ctx.lineTo(10, -7); ctx.stroke();
+        return true;
+      case 'grand_pipe_organ':
+        ctx.fillStyle = '#fde047';
+        ctx.strokeStyle = '#78350f';
+        ctx.lineWidth = 2;
+        ctx.fillRect(-6, -12, 12, 24); ctx.strokeRect(-6, -12, 12, 24);
+        return true;
+      case 'coil_rail_lance':
+        ctx.rotate(velAng);
+        ctx.fillStyle = '#e0f2fe';
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 2.5;
+        ctx.fillRect(-16, -3.5, 32, 7); ctx.strokeRect(-16, -3.5, 32, 7);
+        return true;
+      case 'scrap_vortex_disc':
+      case 'pizza_cutter':
+        ctx.rotate(t * 18);
+        ctx.fillStyle = id === 'pizza_cutter' ? '#ef4444' : '#7dd3fc';
+        ctx.strokeStyle = '#18181b';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        for (let k = 0; k < 12; k++) {
+          const r = k % 2 === 0 ? pr.radius + 4 : pr.radius - 2;
+          const a = (Math.PI * 2 * k) / 12;
+          if (k === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+          else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+        }
+        ctx.closePath(); ctx.fill(); ctx.stroke();
+        return true;
+      case 'shuriken_flock':
+        ctx.rotate(t * 20);
+        ctx.fillStyle = '#fff1f2';
+        ctx.strokeStyle = '#e11d48';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        for (let k = 0; k < 8; k++) {
+          const r = k % 2 === 0 ? 11 : 3.5;
+          const a = (Math.PI * 2 * k) / 8;
+          if (k === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+          else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+        }
+        ctx.closePath(); ctx.fill(); ctx.stroke();
+        return true;
+      case 'paper_crane_swarm':
+        ctx.rotate(velAng);
+        const flap = Math.sin(t * 22) * 5;
+        ctx.fillStyle = '#fda4af';
+        ctx.strokeStyle = '#9f1239';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath(); ctx.moveTo(12, 0); ctx.lineTo(-8, -10 + flap); ctx.lineTo(-4, 0); ctx.lineTo(-8, 10 - flap); ctx.closePath(); ctx.fill(); ctx.stroke();
+        return true;
+      case 'baguette_mortar':
+        ctx.rotate(t * 10);
+        ctx.fillStyle = '#d97706';
+        ctx.strokeStyle = '#78350f';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath(); ctx.ellipse(0, 0, 15, 6.5, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        return true;
+      case 'broadside_cannon':
+        ctx.fillStyle = '#1e293b';
+        ctx.strokeStyle = '#fb923c';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath(); ctx.arc(0, 0, 11, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#fef08a';
+        ctx.beginPath(); ctx.arc(6, -10, 3.5, 0, Math.PI * 2); ctx.fill();
+        return true;
+      case 'harpoon_repeater':
+        ctx.rotate(velAng);
+        ctx.strokeStyle = '#fef3c7'; ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.moveTo(-24, 0); ctx.lineTo(-8, 0); ctx.stroke();
+        ctx.fillStyle = '#e2e8f0'; ctx.strokeStyle = '#0f766e'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(14, 0); ctx.lineTo(-6, -5.5); ctx.lineTo(-2, 0); ctx.lineTo(-6, 5.5); ctx.closePath(); ctx.fill(); ctx.stroke();
+        return true;
+      case 'kraken_bell':
+        ctx.fillStyle = '#0f766e'; ctx.strokeStyle = '#c084fc'; ctx.lineWidth = 2.4;
+        ctx.beginPath(); ctx.arc(0, 0, 10, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        return true;
+      case 'helios_beam_lance':
+        ctx.rotate(velAng);
+        ctx.fillStyle = '#ffffff'; ctx.strokeStyle = pr.color; ctx.lineWidth = 3.2;
+        ctx.beginPath(); ctx.ellipse(0, 0, 16, 4.5, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        return true;
+      case 'prism_chakram':
+        ctx.rotate(t * 16);
+        ctx.strokeStyle = '#7dd3fc'; ctx.lineWidth = 4;
+        ctx.beginPath(); ctx.arc(0, 0, 10, 0, Math.PI * 2); ctx.stroke();
+        ctx.strokeStyle = '#f472b6'; ctx.lineWidth = 2.2;
+        ctx.beginPath(); ctx.moveTo(-11, 0); ctx.lineTo(0, -11); ctx.lineTo(11, 0); ctx.lineTo(0, 11); ctx.closePath(); ctx.stroke();
+        return true;
+      case 'vinyl_disc_launcher':
+        ctx.rotate(t * 18);
+        ctx.fillStyle = '#1e1b4b'; ctx.strokeStyle = '#e879f9'; ctx.lineWidth = 2.2;
+        ctx.beginPath(); ctx.arc(0, 0, 10.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#38bdf8'; ctx.beginPath(); ctx.arc(0, 0, 3.8, 0, Math.PI * 2); ctx.fill();
+        return true;
+    }
+    return false;
   }
 }

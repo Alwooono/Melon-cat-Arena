@@ -52,7 +52,7 @@ export function EndScreen({
         <div className="text-sm text-[#a6adb8] mt-1 font-mono-num">
           {isVsEnd ? (
             <>
-              {snap.vsMaxRounds} Rounds · {snap.vsFormat === '2v2' ? '2v2' : 'Brawl'}
+              {snap.vsMaxRounds} Rounds · {snap.vsFormat === 'brawl' ? 'Brawl' : snap.vsFormat}
             </>
           ) : (
             <>

@@ -19,7 +19,20 @@ export type GameMode =
   | 'vs'
   | 'boss_rush';
 
-export type VsMatchFormat = 'brawl' | '2v2';
+export type VsMatchFormat = 'brawl' | '2v1' | '2v2' | '3v1';
+
+export type WinBadgeId =
+  | 'd0'
+  | 'd1'
+  | 'd2'
+  | 'd3'
+  | 'd4'
+  | 'd5'
+  | 'blob_madness'
+  | 'mirror_arena'
+  | 'junkyard'
+  | 'gym'
+  | 'boss_rush';
 
 export type BossArchetypeId =
   | 'melon_monarch'
@@ -72,7 +85,13 @@ export type WeaponSetId =
   | 'mechanical'
   | 'fire'
   | 'shadow'
-  | 'mystery';
+  | 'mystery'
+  | 'support'
+  | 'symphony'
+  | 'gravity'
+  | 'origami'
+  | 'culinary'
+  | 'nautical';
 
 export type CharacterId =
   // Starter Beginners (6 unlocked from the start)
@@ -143,7 +162,20 @@ export type CharacterId =
   // Turn 9 VS Mode reward
   | 'trickster'
   // Turn 10 Boss Rush reward
-  | 'final_melon';
+  | 'final_melon'
+  // New Challenge-unlock characters
+  | 'fuel_technician'
+  | 'forest_burner'
+  | 'brewster'
+  // 8 Signature Expansion characters
+  | 'conductor_vex'
+  | 'magneto_pup'
+  | 'origami_ronin'
+  | 'chrono_chef'
+  | 'captain_barnacle'
+  | 'solaris_prism'
+  | 'bone_dj'
+  | 'tecton';
 
 export type WeaponId =
   // Original 12
@@ -180,7 +212,44 @@ export type WeaponId =
   // Blobit exclusive
   | 'volleyball'
   // Trickster exclusive
-  | 'deck_of_cards';
+  | 'deck_of_cards'
+  // New exclusives: Fuel Technician, Forest Burner, Brewster (4 potions)
+  | 'can_of_gasoline'
+  | 'flamethrower'
+  | 'healing_potion'
+  | 'acid_flask'
+  | 'frost_vial'
+  | 'volatile_brew'
+  // Conductor Vex (4 Symphony exclusive shop)
+  | 'metronome_rapier'
+  | 'bass_trombone'
+  | 'tesla_violin'
+  | 'grand_pipe_organ'
+  // Magneto-Pup (2 Gravity)
+  | 'coil_rail_lance'
+  | 'scrap_vortex_disc'
+  // Origami Ronin (4 Origami exclusive shop)
+  | 'shuriken_flock'
+  | 'paper_crane_swarm'
+  | 'folded_katana'
+  | 'kabuto_fan'
+  // Chrono-Chef (2 Culinary)
+  | 'baguette_mortar'
+  | 'pizza_cutter'
+  // Captain Barnacle (4 Nautical exclusive shop)
+  | 'anchor_flail'
+  | 'broadside_cannon'
+  | 'harpoon_repeater'
+  | 'kraken_bell'
+  // Solaris Prism (2 Solar)
+  | 'helios_beam_lance'
+  | 'prism_chakram'
+  // Bone-DJ (2 Rave)
+  | 'vinyl_disc_launcher'
+  | 'mic_stand_scythe'
+  // Tecton (2 Volcanic)
+  | 'magma_bore_drill'
+  | 'seismic_fault_hammer';
 
 export type StructureId =
   | 'mine_layer'
@@ -256,7 +325,7 @@ export interface PlayerStats {
   chillBonusPct: number;
   pierceBonus: number;
   // 5 new core stats (Turn 4)
-  dodge: number;            // % chance to evade an incoming hit completely (cap 60%)
+  dodge: number;            // % chance to evade an incoming hit completely (cap 40%)
   thorns: number;           // flat damage reflected back when hit or grazed
   dashCooldownPct: number;  // % faster dash cooldown recovery (higher = shorter cooldown)
   healingBonusPct: number;  // % stronger regen, berries, fountain, and life steal
@@ -331,7 +400,18 @@ export interface CharacterAccessory {
     | 'new_mech'
     | 'gym_bro_cat'
     | 'trickster'
-    | 'final_melon';
+    | 'final_melon'
+    | 'fuel_technician'
+    | 'forest_burner'
+    | 'brewster'
+    | 'conductor_vex'
+    | 'magneto_pup'
+    | 'origami_ronin'
+    | 'chrono_chef'
+    | 'captain_barnacle'
+    | 'solaris_prism'
+    | 'bone_dj'
+    | 'tecton';
 }
 
 export interface CharacterDef {
@@ -392,6 +472,15 @@ export interface CharacterDef {
   arenaScaleMod?: number; // e.g. +0.16 larger, -0.14 smaller — stacks across multiplayer!
   // Turn 10 flags
   isFinalMelon?: boolean;
+  // New character flags
+  isFuelTechnician?: boolean;
+  isForestBurner?: boolean;
+  isBrewster?: boolean;
+  // 8 Signature Expansion flags
+  isExclusiveShop?: boolean;
+  dashAbility?: 'drop_beat' | 'polarity_flip' | 'thousand_fold' | 'oven_dome' | 'tidal_surge' | 'eclipse_lens' | 'bass_drop' | 'burrow';
+  isSolaris?: boolean;
+  isBoneDj?: boolean;
 }
 
 export interface WeaponSetDef {
@@ -453,6 +542,11 @@ export interface WeaponDef {
   knockback: number;
   critMult: number;
   exclusiveTo?: CharacterId;
+  isFireWeapon?: boolean;
+  isFuelPour?: boolean;
+  fixedCooldown?: boolean;
+  allyHealPct?: number;
+  isPotion?: boolean;
   shortDesc: string;
   upgradePath: [WeaponTierStep, WeaponTierStep, WeaponTierStep, WeaponTierStep];
 }
@@ -578,7 +672,25 @@ export type ItemIconKey =
   | 'phantom'
   | 'cards'
   | 'mask'
-  | 'dice';
+  | 'dice'
+  | 'gasoline'
+  | 'flask'
+  | 'vial'
+  | 'brew'
+  | 'heart_drop'
+  | 'note'
+  | 'scroll'
+  | 'baton'
+  | 'crane'
+  | 'blade'
+  | 'foil'
+  | 'compass'
+  | 'ink'
+  | 'pearl'
+  | 'bandaid'
+  | 'elixir'
+  | 'amulet'
+  | 'leaf_heart';
 
 export interface PassiveItemDef {
   id: string;
@@ -722,6 +834,10 @@ export interface PlayerHudSnapshot {
   morphTimer?: number;
   morphDuration?: number;
   morphUsedThisWave?: boolean;
+  // Status indicators
+  fueled?: boolean;
+  burning?: boolean;
+  doubleBurning?: boolean;
 }
 
 export interface SavedPlayerRunState {
@@ -783,6 +899,7 @@ export interface SaveData {
   maxDangerUnlocked: DangerLevel;
   bestWaves: Partial<Record<CharacterId, number>>;
   bestDangerByChar: Partial<Record<CharacterId, number>>;
+  bestWinBadgeByChar: Partial<Record<CharacterId, WinBadgeId>>;
   totalKills: number;
   totalSeeds: number;
   totalWins: number;
@@ -812,6 +929,10 @@ export interface SaveData {
   bossRushCleared: boolean;
   maxSpeedPctReached: number;
   vsCompletions: number;
+  // New burn / flame progression metrics
+  totalBurnTicks: number;
+  totalBurnsApplied: number;
+  burningKills: number;
   savedRun: SavedRunState | null;
   // Separate audio flags
   musicMuted: boolean;
@@ -833,6 +954,7 @@ export interface UnlockEvent {
 export interface LobbyConfig {
   mode: GameMode;
   vsFormat: VsMatchFormat;
+  customTeams: [number, number, number, number];
   playerCount: 1 | 2 | 3 | 4;
   danger: DangerLevel;
   slots: Array<{

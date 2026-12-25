@@ -44,9 +44,11 @@ export function EndScreen({
                     ? 'The Junkyard Cleared!'
                     : snap.mode === 'gym'
                       ? 'The Gym Cleared!'
-                      : snap.mode === 'boss_rush'
-                        ? 'Boss Rush Cleared!'
-                        : `${DANGER_MAP[snap.danger].name} Cleared!`
+                      : snap.mode === 'graveyard'
+                        ? 'The Graveyard Cleared!'
+                        : snap.mode === 'boss_rush'
+                          ? 'Boss Rush Cleared!'
+                          : `${DANGER_MAP[snap.danger].name} Cleared!`
               : 'Run Over'}
         </h2>
         <div className="text-sm text-[#a6adb8] mt-1 font-mono-num">
@@ -131,9 +133,11 @@ export function EndScreen({
                         ? 'text-[#f5be41]'
                         : snap.mode === 'gym'
                           ? 'text-[#ff8a8a]'
-                          : snap.mode === 'boss_rush'
-                            ? 'text-[#ffd166]'
-                            : 'text-[#f46868]'
+                          : snap.mode === 'graveyard'
+                            ? 'text-[#3ee89b]'
+                            : snap.mode === 'boss_rush'
+                              ? 'text-[#ffd166]'
+                              : 'text-[#f46868]'
               }`}
             >
               {snap.mode === 'vs'
@@ -146,9 +150,11 @@ export function EndScreen({
                       ? 'Junk'
                       : snap.mode === 'gym'
                         ? 'Gym'
-                        : snap.mode === 'boss_rush'
-                          ? 'Rush'
-                          : `D${snap.danger}`}
+                        : snap.mode === 'graveyard'
+                          ? 'Grave'
+                          : snap.mode === 'boss_rush'
+                            ? 'Rush'
+                            : `D${snap.danger}`}
             </div>
           </div>
         </div>

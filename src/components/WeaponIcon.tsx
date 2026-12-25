@@ -1,6 +1,7 @@
 import {
   Atom,
   Bomb,
+  BookOpen,
   Clover,
   Cog,
   Crown,
@@ -13,7 +14,9 @@ import {
   Ghost,
   Heart,
   HeartHandshake,
+  Hourglass,
   Landmark,
+  Lamp,
   Magnet,
   Moon,
   PawPrint,
@@ -22,6 +25,7 @@ import {
   Snowflake,
   Sparkles,
   Sprout,
+  Star,
   Swords,
   Wine,
   Wrench,
@@ -423,209 +427,127 @@ export function WeaponIcon({ id, tier = 1, size = 40 }: { id: WeaponId; tier?: W
           <rect x="13" y="34" width="41" height="4" rx="1" fill="#b45309" stroke="#14161a" strokeWidth="1.4" />
         </g>
       )}
-      {id === 'coil_rail_lance' && (
-        <g transform="rotate(-30 32 32)">
-          <rect x="6" y="27" width="46" height="10" rx="2.5" fill="#0f172a" stroke="#14161a" strokeWidth="2.4" />
-          <rect x="16" y="30" width="38" height="4" rx="1" fill="#38bdf8" />
-          <polygon points="50,26 61,32 50,38" fill="#7dd3fc" stroke="#14161a" strokeWidth="2" strokeLinejoin="round" />
-          <rect x="16" y="24" width="4.5" height="16" rx="1" fill="#f59e0b" stroke="#14161a" strokeWidth="1.6" />
-          <rect x="26" y="24" width="4.5" height="16" rx="1" fill="#f59e0b" stroke="#14161a" strokeWidth="1.6" />
-          <rect x="36" y="24" width="4.5" height="16" rx="1" fill="#f59e0b" stroke="#14161a" strokeWidth="1.6" />
-          <circle cx="11" cy="32" r="2.8" fill="#f43f5e" />
-        </g>
-      )}
-      {id === 'scrap_vortex_disc' && (
+      {/* NECROMANCER EXCLUSIVE WEAPONS */}
+      {id === 'skull_of_the_undead' && (
         <g>
-          <polygon points="32,7 37,16 49,13 46,25 57,32 46,39 49,51 37,48 32,57 27,48 15,51 18,39 7,32 18,25 15,13 27,16" fill="#64748b" stroke="#14161a" strokeWidth="2.4" strokeLinejoin="round" />
-          <circle cx="32" cy="32" r="16" fill="#334155" stroke="#14161a" strokeWidth="2.2" />
-          <path d="M21 26 A12 12 0 0 1 43 26" fill="none" stroke="#f43f5e" strokeWidth="3.2" strokeLinecap="round" />
-          <path d="M43 38 A12 12 0 0 1 21 38" fill="none" stroke="#38bdf8" strokeWidth="3.2" strokeLinecap="round" />
-          <circle cx="32" cy="32" r="7.5" fill="#0f172a" stroke="#14161a" strokeWidth="1.8" />
-          <circle cx="32" cy="32" r="4" fill="#7dd3fc" />
+          {/* Spectral green smoke aura */}
+          <path d="M18 46 Q10 34 16 20 Q22 8 32 10 Q42 8 48 20 Q54 34 46 46 Z" fill="#3ee89b" opacity="0.22" />
+          <path d="M14 26 Q8 14 22 10" fill="none" stroke="#9cf6d9" strokeWidth="2.2" strokeLinecap="round" opacity="0.7" />
+          <path d="M50 26 Q56 14 42 10" fill="none" stroke="#9cf6d9" strokeWidth="2.2" strokeLinecap="round" opacity="0.7" />
+          {/* Curved obsidian-bone horns */}
+          <path d="M21 20 Q9 13 16 5 Q18 13 26 16 Z" fill="#2e3438" stroke="#161a1e" strokeWidth="1.8" strokeLinejoin="round" />
+          <path d="M43 20 Q55 13 48 5 Q46 13 38 16 Z" fill="#2e3438" stroke="#161a1e" strokeWidth="1.8" strokeLinejoin="round" />
+          {/* Horned skull cranium & carved jaw */}
+          <path d="M17 30 Q17 14 32 14 Q47 14 47 30 Q47 40 41 42 L41 51 L23 51 L23 42 Q17 40 17 30 Z" fill="#dcd5c7" stroke="#161a1e" strokeWidth="2.4" strokeLinejoin="round" />
+          <path d="M24 19 Q32 15 40 19" fill="none" stroke="#ffffff" strokeWidth="1.6" strokeLinecap="round" opacity="0.6" />
+          {/* Glowing emerald eye sockets & nasal cavity */}
+          <ellipse cx="25.5" cy="30" rx="4.5" ry="3.8" fill="#161a1e" />
+          <ellipse cx="38.5" cy="30" rx="4.5" ry="3.8" fill="#161a1e" />
+          <ellipse cx="25.5" cy="30" rx="2.8" ry="2.2" fill="#3ee89b" />
+          <ellipse cx="38.5" cy="30" rx="2.8" ry="2.2" fill="#3ee89b" />
+          <circle cx="25.5" cy="29.5" r="1.1" fill="#9cf6d9" />
+          <circle cx="38.5" cy="29.5" r="1.1" fill="#9cf6d9" />
+          <polygon points="32,34 35,40 29,40" fill="#161a1e" />
+          {/* Teeth */}
+          <line x1="27" y1="44" x2="27" y2="51" stroke="#161a1e" strokeWidth="1.8" />
+          <line x1="32" y1="44" x2="32" y2="51" stroke="#161a1e" strokeWidth="1.8" />
+          <line x1="37" y1="44" x2="37" y2="51" stroke="#161a1e" strokeWidth="1.8" />
+          {/* Rising jade smoke wisps */}
+          <circle cx="32" cy="54" r="3" fill="#3ee89b" opacity="0.85" />
+          <circle cx="23" cy="56" r="2" fill="#9cf6d9" opacity="0.7" />
+          <circle cx="41" cy="56" r="2.2" fill="#9cf6d9" opacity="0.75" />
         </g>
       )}
-      {id === 'shuriken_flock' && (
+      {id === 'the_scythe' && (
+        <g transform="rotate(-12 32 32)">
+          {/* Twisted dark iron-and-bone shaft */}
+          <line x1="12" y1="56" x2="46" y2="14" stroke="#161a1e" strokeWidth="7" strokeLinecap="round" />
+          <line x1="12" y1="56" x2="46" y2="14" stroke="#2e3438" strokeWidth="3.8" strokeLinecap="round" />
+          {/* Bone collar & jade pommel */}
+          <circle cx="11" cy="57" r="3.8" fill="#3ee89b" stroke="#161a1e" strokeWidth="1.8" />
+          <rect x="38" y="13" width="11" height="7" rx="2" transform="rotate(-38 43 16)" fill="#c9c2b2" stroke="#161a1e" strokeWidth="1.8" />
+          {/* Sweeping obsidian + bone crescent blade */}
+          <path d="M44 13 Q25 0 6 22 Q24 14 39 20 Z" fill="#1f262a" stroke="#3ee89b" strokeWidth="2.4" strokeLinejoin="round" />
+          <path d="M41 15 Q26 7 11 20" fill="none" stroke="#c9c2b2" strokeWidth="2.2" strokeLinecap="round" />
+          <path d="M38 17 Q24 12 13 21" fill="none" stroke="#9cf6d9" strokeWidth="1.2" strokeLinecap="round" />
+          {/* Hanging spectral rune tassel */}
+          <path d="M42 22 Q45 31 41 37" fill="none" stroke="#9cf6d9" strokeWidth="2" strokeLinecap="round" />
+          <polygon points="41,35 44,40 41,45 38,40" fill="#3ee89b" stroke="#161a1e" strokeWidth="1.2" />
+        </g>
+      )}
+      {id === 'quill_of_comets' && (
         <g>
-          <g transform="translate(26 30)">
-            <polygon points="0,-19 5,-6 19,0 5,6 0,19 -5,6 -19,0 -5,-6" fill="#fff1f2" stroke="#14161a" strokeWidth="2.4" strokeLinejoin="round" />
-            <polygon points="0,-16 4,-4 0,0" fill="#e11d48" />
-            <polygon points="16,0 4,4 0,0" fill="#e11d48" />
-            <polygon points="0,16 -4,4 0,0" fill="#e11d48" />
-            <polygon points="-16,0 -4,-4 0,0" fill="#e11d48" />
-            <circle cx="0" cy="0" r="3.5" fill="#18181b" stroke="#fb7185" strokeWidth="1.2" />
-          </g>
-          <g transform="translate(46 43) rotate(22) scale(0.58)">
-            <polygon points="0,-19 5,-6 19,0 5,6 0,19 -5,6 -19,0 -5,-6" fill="#ffe4e6" stroke="#14161a" strokeWidth="3" strokeLinejoin="round" />
-            <circle cx="0" cy="0" r="4" fill="#e11d48" />
-          </g>
-          <g transform="translate(47 16) rotate(-18) scale(0.42)">
-            <polygon points="0,-19 5,-6 19,0 5,6 0,19 -5,6 -19,0 -5,-6" fill="#fff1f2" stroke="#14161a" strokeWidth="3.5" strokeLinejoin="round" />
-            <circle cx="0" cy="0" r="4" fill="#e11d48" />
-          </g>
+          <path d="M12 52 Q26 44 40 30" fill="none" stroke="#7dd3fc" strokeWidth="3" strokeLinecap="round" strokeDasharray="3 4" opacity="0.75" />
+          <path d="M15 49 Q26 16 55 9 Q50 32 23 44 Z" fill="#38bdf8" stroke="#0f172a" strokeWidth="2.6" strokeLinejoin="round" />
+          <path d="M20 44 Q31 23 51 12 Q42 29 24 41 Z" fill="#e0f2fe" />
+          <line x1="12" y1="53" x2="48" y2="17" stroke="#fbbf24" strokeWidth="3" strokeLinecap="round" />
+          <polygon points="10,55 18,46 21,50" fill="#fde047" stroke="#0f172a" strokeWidth="1.8" strokeLinejoin="round" />
+          <polygon points="48,14 50,19 55,21 50,23 48,28 46,23 41,21 46,19" fill="#fef08a" stroke="#0f172a" strokeWidth="1.4" />
+          <circle cx="24" cy="18" r="2.4" fill="#fde047" />
+          <circle cx="48" cy="42" r="2" fill="#bae6fd" />
         </g>
       )}
-      {id === 'paper_crane_swarm' && (
+      {id === 'astral_orrery' && (
         <g>
-          <polygon points="56,22 30,30 14,12 24,33" fill="#ffe4e6" stroke="#14161a" strokeWidth="2.4" strokeLinejoin="round" />
-          <polygon points="56,22 38,38 24,33" fill="#fda4af" stroke="#14161a" strokeWidth="2.2" strokeLinejoin="round" />
-          <polygon points="24,33 10,48 31,40" fill="#fff1f2" stroke="#14161a" strokeWidth="2.2" strokeLinejoin="round" />
-          <polygon points="34,29 22,52 14,34" fill="#fb7185" stroke="#14161a" strokeWidth="2.2" strokeLinejoin="round" />
-          <polygon points="56,22 48,18 44,26" fill="#e11d48" stroke="#14161a" strokeWidth="1.6" strokeLinejoin="round" />
-          <polygon points="20,16 12,13 18,22" fill="#e11d48" stroke="#14161a" strokeWidth="1.2" />
+          <ellipse cx="32" cy="32" rx="24" ry="11" transform="rotate(-24 32 32)" fill="none" stroke="#fbbf24" strokeWidth="3.2" />
+          <ellipse cx="32" cy="32" rx="22" ry="11" transform="rotate(34 32 32)" fill="none" stroke="#d97706" strokeWidth="2.6" />
+          <circle cx="32" cy="32" r="22" fill="none" stroke="#1e3a8a" strokeWidth="2" strokeDasharray="4 3" />
+          <circle cx="32" cy="32" r="10.5" fill="#38bdf8" stroke="#0f172a" strokeWidth="2.6" />
+          <circle cx="29" cy="29" r="3.8" fill="#ffffff" opacity="0.85" />
+          <circle cx="13" cy="39" r="4.8" fill="#fbbf24" stroke="#0f172a" strokeWidth="2" />
+          <circle cx="51" cy="23" r="4.2" fill="#a78bfa" stroke="#0f172a" strokeWidth="2" />
+          <circle cx="47" cy="47" r="3.2" fill="#f472b6" stroke="#0f172a" strokeWidth="1.6" />
+          <circle cx="18" cy="15" r="2.5" fill="#fef08a" />
         </g>
       )}
-      {id === 'folded_katana' && (
-        <g transform="rotate(-40 32 32)">
-          <rect x="6" y="29" width="16" height="6" rx="1.5" fill="#e11d48" stroke="#14161a" strokeWidth="2.2" />
-          <path d="M9 29 L13 35 M14 29 L18 35" stroke="#14161a" strokeWidth="1.8" />
-          <rect x="21" y="24" width="4.5" height="16" rx="1.2" fill="#fbbf24" stroke="#14161a" strokeWidth="2" />
-          <path d="M25.5 27.5 Q44 26.5 59 30 L55 34 Q42 35 25.5 34.5 Z" fill="#f8fafc" stroke="#14161a" strokeWidth="2.4" strokeLinejoin="round" />
-          <path d="M26 32.5 Q34 31 41 33 Q48 31.5 55 33" fill="none" stroke="#fda4af" strokeWidth="1.6" />
-        </g>
-      )}
-      {id === 'kabuto_fan' && (
-        <g transform="rotate(-22 32 36)">
-          <path d="M32 52 L10 18 A28 28 0 0 1 54 18 Z" fill="#f43f5e" stroke="#14161a" strokeWidth="2.5" strokeLinejoin="round" />
-          <path d="M32 52 L17 20 A22 22 0 0 1 47 20 Z" fill="#fff1f2" stroke="#e11d48" strokeWidth="1.4" />
-          <circle cx="32" cy="24" r="6.5" fill="#e11d48" stroke="#14161a" strokeWidth="1.5" />
-          <path d="M32 52 L21 15 M32 52 L32 12 M32 52 L43 15" stroke="#14161a" strokeWidth="1.8" />
-          <circle cx="32" cy="52" r="3.4" fill="#fbbf24" stroke="#14161a" strokeWidth="1.8" />
-        </g>
-      )}
-      {id === 'baguette_mortar' && (
-        <g transform="rotate(-30 32 32)">
-          <rect x="8" y="21" width="48" height="22" rx="11" fill="#d97706" stroke="#14161a" strokeWidth="2.8" />
-          <ellipse cx="32" cy="27" rx="18" ry="4" fill="#fbbf24" opacity="0.65" />
-          <path d="M18 22 L24 32 M28 21 L34 32 M38 22 L44 32" stroke="#92400e" strokeWidth="3.2" strokeLinecap="round" />
-          <ellipse cx="52" cy="32" rx="5" ry="9.5" fill="#451a03" stroke="#14161a" strokeWidth="2.2" />
-          <ellipse cx="52" cy="32" rx="2.5" ry="5.5" fill="#fb923c" />
-          <rect x="12" y="38" width="12" height="5" rx="1.5" fill="#78350f" stroke="#14161a" strokeWidth="1.8" />
-        </g>
-      )}
-      {id === 'pizza_cutter' && (
-        <g transform="rotate(-36 32 32)">
-          <rect x="7" y="27" width="24" height="10" rx="5" fill="#ef4444" stroke="#14161a" strokeWidth="2.4" />
-          <rect x="27" y="28.5" width="11" height="7" rx="1.5" fill="#f59e0b" stroke="#14161a" strokeWidth="2" />
-          <circle cx="44" cy="32" r="14" fill="#e2e8f0" stroke="#14161a" strokeWidth="2.6" />
-          <circle cx="44" cy="32" r="10.2" fill="#cbd5e1" stroke="#94a3b8" strokeWidth="1.4" />
-          <path d="M35 28 A10 10 0 0 1 48 22" fill="none" stroke="#ffffff" strokeWidth="2.2" strokeLinecap="round" />
-          <path d="M31 29 L44 32 L31 35 Z" fill="#64748b" stroke="#14161a" strokeWidth="1.8" strokeLinejoin="round" />
-          <circle cx="44" cy="32" r="3.2" fill="#f59e0b" stroke="#14161a" strokeWidth="1.6" />
-        </g>
-      )}
-      {id === 'anchor_flail' && (
-        <g>
-          <path d="M9 52 L17 44 M21 40 L28 33" stroke="#14161a" strokeWidth="5.4" strokeLinecap="round" />
-          <path d="M9 52 L17 44 M21 40 L28 33" stroke="#94a3b8" strokeWidth="2.6" strokeLinecap="round" />
-          <circle cx="19" cy="42" r="3.4" fill="none" stroke="#14161a" strokeWidth="2.6" />
-          <circle cx="19" cy="42" r="3.4" fill="none" stroke="#cbd5e1" strokeWidth="1.2" />
-          <g transform="translate(36 28) rotate(45)">
-            <circle cx="0" cy="-16" r="4.5" fill="none" stroke="#14161a" strokeWidth="4" />
-            <circle cx="0" cy="-16" r="4.5" fill="none" stroke="#fbbf24" strokeWidth="2" />
-            <rect x="-11" y="-11" width="22" height="5" rx="2" fill="#fbbf24" stroke="#14161a" strokeWidth="2" />
-            <rect x="-3.5" y="-11" width="7" height="24" rx="2" fill="#475569" stroke="#14161a" strokeWidth="2.2" />
-            <path d="M-17 4 Q0 24 17 4 L11 8 Q0 16 -11 8 Z" fill="#475569" stroke="#14161a" strokeWidth="2.4" strokeLinejoin="round" />
-            <polygon points="-18,3 -12,-3 -11,7" fill="#94a3b8" stroke="#14161a" strokeWidth="1.6" />
-            <polygon points="18,3 12,-3 11,7" fill="#94a3b8" stroke="#14161a" strokeWidth="1.6" />
-          </g>
-        </g>
-      )}
-      {id === 'broadside_cannon' && (
-        <g transform="rotate(-16 32 32)">
-          <rect x="10" y="21" width="38" height="22" rx="6" fill="#334155" stroke="#14161a" strokeWidth="2.6" />
-          <rect x="44" y="18.5" width="7" height="27" rx="2" fill="#f59e0b" stroke="#14161a" strokeWidth="2.2" />
-          <rect x="20" y="20.5" width="4.5" height="23" fill="#fbbf24" stroke="#14161a" strokeWidth="1.5" />
-          <circle cx="10" cy="32" r="4.5" fill="#1e293b" stroke="#14161a" strokeWidth="2" />
-          <path d="M16 19 Q14 12 20 10" fill="none" stroke="#f59e0b" strokeWidth="2.2" strokeLinecap="round" />
-          <circle cx="21" cy="9" r="3" fill="#fde047" />
-          <rect x="14" y="40" width="24" height="7" rx="2" fill="#78350f" stroke="#14161a" strokeWidth="2" />
-          <circle cx="20" cy="48" r="5" fill="#92400e" stroke="#14161a" strokeWidth="2" />
-          <circle cx="34" cy="48" r="5" fill="#92400e" stroke="#14161a" strokeWidth="2" />
-        </g>
-      )}
-      {id === 'harpoon_repeater' && (
-        <g transform="rotate(-28 32 32)">
-          <rect x="6" y="28" width="14" height="9" rx="2" fill="#78350f" stroke="#14161a" strokeWidth="2.2" />
-          <rect x="16" y="25" width="24" height="14" rx="2.5" fill="#0d9488" stroke="#14161a" strokeWidth="2.4" />
-          <rect x="20" y="28.5" width="16" height="4" rx="1" fill="#5eead4" />
-          <line x1="38" y1="32" x2="52" y2="32" stroke="#14161a" strokeWidth="5.4" />
-          <line x1="38" y1="32" x2="52" y2="32" stroke="#e2e8f0" strokeWidth="2.6" />
-          <polygon points="60,32 45,23 48,32 45,41" fill="#e2e8f0" stroke="#14161a" strokeWidth="2.2" strokeLinejoin="round" />
-          <rect x="22" y="39" width="6" height="9" rx="1.5" fill="#fbbf24" stroke="#14161a" strokeWidth="1.8" />
-        </g>
-      )}
-      {id === 'kraken_bell' && (
-        <g>
-          <path d="M27 12 A5 5 0 0 1 37 12" fill="none" stroke="#14161a" strokeWidth="4.6" />
-          <path d="M27 12 A5 5 0 0 1 37 12" fill="none" stroke="#fbbf24" strokeWidth="2.2" />
-          <path d="M16 44 Q18 16 32 14 Q46 16 48 44 L54 48 L10 48 Z" fill="#0f766e" stroke="#14161a" strokeWidth="2.6" strokeLinejoin="round" />
-          <path d="M21 43 Q23 22 32 19" fill="none" stroke="#5eead4" strokeWidth="2.4" strokeLinecap="round" opacity="0.7" />
-          <rect x="13" y="42" width="38" height="4.5" rx="2" fill="#fbbf24" stroke="#14161a" strokeWidth="1.6" />
-          <circle cx="32" cy="52" r="5" fill="#c084fc" stroke="#14161a" strokeWidth="2" />
-          <circle cx="32" cy="31" r="6" fill="#c084fc" stroke="#14161a" strokeWidth="1.8" />
-          <circle cx="32" cy="31" r="2.6" fill="#1e1b4b" />
-        </g>
-      )}
-      {id === 'helios_beam_lance' && (
-        <g transform="rotate(-36 32 32)">
-          <rect x="6" y="28.5" width="36" height="7" rx="2" fill="#fbbf24" stroke="#14161a" strokeWidth="2.2" />
-          <rect x="10" y="30.5" width="28" height="3" fill="#fef08a" />
-          <polygon points="36,20 44,32 36,44 31,32" fill="#f59e0b" stroke="#14161a" strokeWidth="2" strokeLinejoin="round" />
-          <polygon points="40,25 60,32 40,39" fill="#ffffff" stroke="#f59e0b" strokeWidth="2.2" strokeLinejoin="round" />
-          <polygon points="42,29 56,32 42,35" fill="#fde047" />
-          <circle cx="36" cy="32" r="4" fill="#7dd3fc" stroke="#14161a" strokeWidth="1.4" />
-        </g>
-      )}
-      {id === 'prism_chakram' && (
-        <g>
-          <circle cx="32" cy="32" r="20" fill="none" stroke="#14161a" strokeWidth="10" />
-          <circle cx="32" cy="32" r="20" fill="none" stroke="#7dd3fc" strokeWidth="5.8" />
-          <path d="M16 20 A20 20 0 0 1 48 20" fill="none" stroke="#fde047" strokeWidth="5" strokeLinecap="round" />
-          <path d="M48 44 A20 20 0 0 1 16 44" fill="none" stroke="#f472b6" strokeWidth="5" strokeLinecap="round" />
-          <polygon points="32,6 35,14 29,14" fill="#ffffff" stroke="#14161a" strokeWidth="1.5" />
-          <polygon points="58,32 50,35 50,29" fill="#ffffff" stroke="#14161a" strokeWidth="1.5" />
-          <polygon points="32,58 29,50 35,50" fill="#ffffff" stroke="#14161a" strokeWidth="1.5" />
-          <polygon points="6,32 14,29 14,35" fill="#ffffff" stroke="#14161a" strokeWidth="1.5" />
-        </g>
-      )}
-      {id === 'vinyl_disc_launcher' && (
-        <g>
-          <circle cx="32" cy="32" r="21" fill="#1e1b4b" stroke="#14161a" strokeWidth="2.8" />
-          <circle cx="32" cy="32" r="16.5" fill="none" stroke="#38bdf8" strokeWidth="1.4" opacity="0.65" />
-          <circle cx="32" cy="32" r="13" fill="none" stroke="#e879f9" strokeWidth="1.4" opacity="0.7" />
-          <circle cx="32" cy="32" r="8.5" fill="#e879f9" stroke="#14161a" strokeWidth="2" />
-          <circle cx="32" cy="32" r="2.8" fill="#0f172a" />
-          <path d="M16 18 L24 25 M48 46 L40 39" stroke="#ffffff" strokeWidth="2" strokeLinecap="round" opacity="0.35" />
-        </g>
-      )}
-      {id === 'mic_stand_scythe' && (
-        <g transform="rotate(-18 32 32)">
-          <rect x="8" y="29" width="44" height="5" rx="2" fill="#cbd5e1" stroke="#14161a" strokeWidth="2.2" />
-          <circle cx="51" cy="31.5" r="6" fill="#334155" stroke="#38bdf8" strokeWidth="2" />
-          <path d="M46 29 L56 29 M46 34 L56 34" stroke="#94a3b8" strokeWidth="1.2" />
-          <path d="M44 29 Q46 7 18 11 Q34 15 36 29 Z" fill="#f472b6" stroke="#14161a" strokeWidth="2.4" strokeLinejoin="round" />
-          <path d="M41 25 Q40 12 22 13" fill="none" stroke="#fbcfe8" strokeWidth="1.6" strokeLinecap="round" />
-          <rect x="6" y="27" width="6" height="9" rx="1.5" fill="#18181b" stroke="#e879f9" strokeWidth="1.6" />
-        </g>
-      )}
-      {id === 'magma_bore_drill' && (
-        <g transform="rotate(-24 32 32)">
-          <rect x="6" y="20" width="20" height="24" rx="4" fill="#b45309" stroke="#14161a" strokeWidth="2.6" />
-          <rect x="10" y="24" width="12" height="5" rx="1.5" fill="#44403c" />
-          <rect x="10" y="35" width="12" height="5" rx="1.5" fill="#44403c" />
-          <polygon points="25,18 60,32 25,46" fill="#f97316" stroke="#14161a" strokeWidth="2.6" strokeLinejoin="round" />
-          <path d="M29 20 L35 44 M39 24 L44 40 M49 28 L52 36" stroke="#fef08a" strokeWidth="3.2" strokeLinecap="round" />
-          <path d="M29 20 L35 44 M39 24 L44 40 M49 28 L52 36" stroke="#7c2d12" strokeWidth="1" strokeLinecap="round" />
-        </g>
-      )}
-      {id === 'seismic_fault_hammer' && (
+      {id === 'forge_hammer' && (
         <g transform="rotate(-32 32 32)">
-          <rect x="5" y="29" width="38" height="6" rx="2" fill="#78350f" stroke="#14161a" strokeWidth="2.2" />
-          <rect x="34" y="10" width="20" height="44" rx="4" fill="#292524" stroke="#14161a" strokeWidth="2.8" />
-          <rect x="36" y="12" width="16" height="40" rx="2.5" fill="none" stroke="#f97316" strokeWidth="2" />
-          <path d="M37 22 L43 28 L49 20 M37 42 L44 36 L51 44" fill="none" stroke="#fef08a" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
-          <path d="M37 22 L43 28 L49 20 M37 42 L44 36 L51 44" fill="none" stroke="#f97316" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
-          <rect x="4" y="27.5" width="5" height="9" rx="1.5" fill="#f97316" stroke="#14161a" strokeWidth="1.8" />
+          <rect x="6" y="29" width="38" height="7" rx="2.5" fill="#7c2d12" stroke="#14161a" strokeWidth="2.4" />
+          <rect x="10" y="28.5" width="4" height="8" rx="1" fill="#fbbf24" />
+          <rect x="18" y="28.5" width="4" height="8" rx="1" fill="#fbbf24" />
+          <rect x="33" y="10" width="22" height="44" rx="5" fill="#292524" stroke="#0c0a09" strokeWidth="3" />
+          <rect x="35" y="13" width="18" height="38" rx="3" fill="#44403c" />
+          <path d="M36 22 L44 26 L51 19 M36 42 L44 38 L52 46" fill="none" stroke="#f97316" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M36 22 L44 26 L51 19 M36 42 L44 38 L52 46" fill="none" stroke="#fef08a" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+          <rect x="4" y="26.5" width="5" height="12" rx="2" fill="#f59e0b" stroke="#0c0a09" strokeWidth="2" />
+        </g>
+      )}
+      {id === 'anvil_rail_bellows' && (
+        <g transform="rotate(-14 32 32)">
+          <polygon points="8,24 20,20 20,44 8,40" fill="#78350f" stroke="#0c0a09" strokeWidth="2.4" strokeLinejoin="round" />
+          <line x1="12" y1="23" x2="12" y2="41" stroke="#fbbf24" strokeWidth="1.8" />
+          <line x1="16" y1="21.5" x2="16" y2="42.5" stroke="#fbbf24" strokeWidth="1.8" />
+          <rect x="19" y="20" width="23" height="24" rx="4" fill="#44403c" stroke="#0c0a09" strokeWidth="2.6" />
+          <rect x="23" y="25" width="15" height="14" rx="2" fill="#f97316" stroke="#0c0a09" strokeWidth="1.8" />
+          <rect x="26" y="28" width="9" height="8" rx="1" fill="#fef08a" />
+          <rect x="41" y="21" width="17" height="6" rx="2" fill="#292524" stroke="#0c0a09" strokeWidth="2.2" />
+          <rect x="41" y="37" width="17" height="6" rx="2" fill="#292524" stroke="#0c0a09" strokeWidth="2.2" />
+          <polygon points="44,32 58,28 58,36" fill="#fef08a" stroke="#f97316" strokeWidth="1.5" strokeLinejoin="round" />
+        </g>
+      )}
+      {id === 'spore_mortar' && (
+        <g transform="rotate(-22 32 32)">
+          <rect x="10" y="22" width="32" height="22" rx="8" fill="#134e4a" stroke="#042f2e" strokeWidth="2.8" />
+          <rect x="16" y="25" width="16" height="5" rx="2" fill="#2dd4bf" opacity="0.55" />
+          <path d="M16 42 L26 42 L28 48 L14 48 Z" fill="#78350f" stroke="#14161a" strokeWidth="2" />
+          <path d="M39 20 Q55 19 56 33 Q55 47 39 46 Z" fill="#fb7185" stroke="#042f2e" strokeWidth="2.6" strokeLinejoin="round" />
+          <circle cx="47" cy="27" r="2.8" fill="#fde68a" />
+          <circle cx="50" cy="37" r="2.2" fill="#5eead4" />
+          <circle cx="44" cy="34" r="1.8" fill="#ffffff" />
+          <circle cx="58" cy="18" r="2.5" fill="#5eead4" />
+          <circle cx="52" cy="12" r="1.8" fill="#fb7185" />
+        </g>
+      )}
+      {id === 'mycelium_whip' && (
+        <g>
+          <rect x="7" y="42" width="12" height="14" rx="4" transform="rotate(-35 13 49)" fill="#78350f" stroke="#042f2e" strokeWidth="2.4" />
+          <path d="M15 47 Q20 14 40 24 Q55 32 49 12" fill="none" stroke="#042f2e" strokeWidth="9.5" strokeLinecap="round" />
+          <path d="M15 47 Q20 14 40 24 Q55 32 49 12" fill="none" stroke="#14b8a6" strokeWidth="5.2" strokeLinecap="round" />
+          <path d="M15 47 Q20 14 40 24 Q55 32 49 12" fill="none" stroke="#99f6e4" strokeWidth="1.6" strokeLinecap="round" strokeDasharray="4 6" />
+          <circle cx="24" cy="26" r="3.4" fill="#fb7185" stroke="#042f2e" strokeWidth="1.6" />
+          <circle cx="38" cy="24" r="3.2" fill="#fde047" stroke="#042f2e" strokeWidth="1.6" />
+          <polygon points="49,6 54,13 49,17 44,13" fill="#fb7185" stroke="#042f2e" strokeWidth="1.8" strokeLinejoin="round" />
+          <circle cx="49" cy="12" r="2" fill="#fef08a" />
         </g>
       )}
     </svg>
@@ -759,6 +681,51 @@ export function ItemIcon({ icon, color, size = 24 }: { icon: ItemIconKey; color:
     case 'compass': return <Gauge {...props} />;
     case 'ink': return <Droplets {...props} />;
     case 'pearl': return <Gem {...props} />;
+    case 'lantern': return <Lamp {...props} />;
+    case 'hourglass': return <Hourglass {...props} />;
+    case 'book': return <BookOpen {...props} />;
+    case 'star': return <Star {...props} />;
+    case 'tombstone':
+      return (
+        <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" className="drop-shadow">
+          <path d="M6 20 V11 A6 6 0 0 1 18 11 V20 Z" fill={color} fillOpacity="0.3" stroke={color} strokeWidth="2" strokeLinejoin="round" />
+          <line x1="4" y1="20" x2="20" y2="20" stroke={color} strokeWidth="2" strokeLinecap="round" />
+          <line x1="12" y1="8.5" x2="12" y2="15" stroke={color} strokeWidth="1.8" strokeLinecap="round" />
+          <line x1="9.5" y1="11" x2="14.5" y2="11" stroke={color} strokeWidth="1.8" strokeLinecap="round" />
+        </svg>
+      );
+    case 'anvil':
+      return (
+        <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" className="drop-shadow">
+          <path d="M3 8 H20 L18 12 H15 V16 L18 19 H7 L10 16 V12 H6 Z" fill={color} fillOpacity="0.3" stroke={color} strokeWidth="1.8" strokeLinejoin="round" />
+        </svg>
+      );
+    case 'hammer':
+      return (
+        <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" className="drop-shadow">
+          <rect x="4" y="5" width="12" height="6" rx="1.5" fill={color} fillOpacity="0.35" stroke={color} strokeWidth="1.8" />
+          <path d="M10 11 L17 20" stroke={color} strokeWidth="2.4" strokeLinecap="round" />
+        </svg>
+      );
+    case 'mushroom':
+      return (
+        <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" className="drop-shadow">
+          <path d="M4 13 A8 7 0 0 1 20 13 Z" fill={color} fillOpacity="0.35" stroke={color} strokeWidth="1.8" strokeLinejoin="round" />
+          <rect x="9.5" y="13" width="5" height="7" rx="1.5" fill={color} fillOpacity="0.2" stroke={color} strokeWidth="1.8" />
+          <circle cx="9.5" cy="9.5" r="1.1" fill={color} />
+          <circle cx="14.5" cy="9" r="1.1" fill={color} />
+        </svg>
+      );
+    case 'spore':
+      return (
+        <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" className="drop-shadow">
+          <circle cx="12" cy="12" r="3.4" fill={color} fillOpacity="0.45" stroke={color} strokeWidth="1.8" />
+          <circle cx="6.5" cy="7.5" r="1.8" fill={color} />
+          <circle cx="18" cy="8.5" r="1.5" fill={color} />
+          <circle cx="7" cy="17.5" r="1.4" fill={color} />
+          <circle cx="17" cy="17" r="2" fill={color} fillOpacity="0.65" />
+        </svg>
+      );
     default: return <Sparkles {...props} />;
   }
 }

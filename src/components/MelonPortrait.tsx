@@ -400,110 +400,77 @@ export function MelonPortrait({ characterId, size = 64, locked = false, classNam
               <circle cx="50.5" cy="14" r="2.2" fill="#fde047" stroke="#1b120c" strokeWidth="1" />
             </g>
           )}
-          {acc.badgeType === 'magneto_pup' && (
+          {acc.badgeType === 'necromancer' && (
             <g>
-              <path d="M13 24 A8 8 0 0 1 13 38" fill="none" stroke="#1b120c" strokeWidth="7.5" strokeLinecap="round" />
-              <path d="M13 24 A8 8 0 0 1 13 38" fill="none" stroke="#38bdf8" strokeWidth="4.2" strokeLinecap="round" />
-              <rect x="10.5" y="22.2" width="4.5" height="3.2" rx="0.8" fill="#e2e8f0" stroke="#1b120c" strokeWidth="0.9" />
-              <rect x="10.5" y="36.6" width="4.5" height="3.2" rx="0.8" fill="#e2e8f0" stroke="#1b120c" strokeWidth="0.9" />
-              <path d="M51 24 A8 8 0 0 0 51 38" fill="none" stroke="#1b120c" strokeWidth="7.5" strokeLinecap="round" />
-              <path d="M51 24 A8 8 0 0 0 51 38" fill="none" stroke="#f43f5e" strokeWidth="4.2" strokeLinecap="round" />
-              <rect x="49" y="22.2" width="4.5" height="3.2" rx="0.8" fill="#e2e8f0" stroke="#1b120c" strokeWidth="0.9" />
-              <rect x="49" y="36.6" width="4.5" height="3.2" rx="0.8" fill="#e2e8f0" stroke="#1b120c" strokeWidth="0.9" />
-              <path d="M21 20 L25 9 L31 19 Z" fill="#1e293b" stroke="#38bdf8" strokeWidth="1.8" strokeLinejoin="round" />
-              <path d="M43 20 L39 9 L33 19 Z" fill="#1e293b" stroke="#f43f5e" strokeWidth="1.8" strokeLinejoin="round" />
-              <rect x="16" y="18" width="32" height="5.5" rx="2.2" fill="#0f172a" stroke="#1b120c" strokeWidth="1.8" />
-              <circle cx="32" cy="20.7" r="2.2" fill="#38bdf8" />
+              {/* Pointed tattered Necromancer grave-hood with emerald rune stitching */}
+              <path d="M8 29 Q14 14 26 7 L32 0 L38 8 Q50 14 56 29 L50 26 Q32 16 14 26 Z" fill="#161a1e" stroke="#2e3438" strokeWidth="2.4" strokeLinejoin="round" />
+              <path d="M12 25 Q32 12 52 25" fill="none" stroke="#3ee89b" strokeWidth="1.6" strokeDasharray="3 2" />
+              {/* Bone trim spikes along hood brow */}
+              <polygon points="18,22 22,12 26,20" fill="#c9c2b2" stroke="#161a1e" strokeWidth="1.4" strokeLinejoin="round" />
+              <polygon points="28,18 32,7 36,18" fill="#dcd5c7" stroke="#161a1e" strokeWidth="1.5" strokeLinejoin="round" />
+              <polygon points="38,20 42,12 46,22" fill="#c9c2b2" stroke="#161a1e" strokeWidth="1.4" strokeLinejoin="round" />
+              {/* Glowing spectral emerald eyes under cowl */}
+              <ellipse cx="25" cy="27.5" rx="3.2" ry="1.9" fill="#9cf6d9" transform="rotate(-10 25 27.5)" />
+              <ellipse cx="39" cy="27.5" rx="3.2" ry="1.9" fill="#9cf6d9" transform="rotate(10 39 27.5)" />
+              {/* Hanging brass soul lantern */}
+              <line x1="12" y1="26" x2="9" y2="35" stroke="#2e3438" strokeWidth="1.6" />
+              <circle cx="9" cy="36.5" r="3.4" fill="#3ee89b" stroke="#c9c2b2" strokeWidth="1.2" />
+              <circle cx="9" cy="36.5" r="1.5" fill="#9cf6d9" />
             </g>
           )}
-          {acc.badgeType === 'origami_ronin' && (
+          {acc.badgeType === 'astra_scribe' && (
             <g>
-              <polygon points="32,3 54,25 10,25" fill="#fff1f2" stroke="#1b120c" strokeWidth="2.4" strokeLinejoin="round" />
-              <polygon points="32,3 32,25 10,25" fill="#ffe4e6" />
-              <polygon points="32,3 42,25 22,25" fill="#fffdf7" stroke="#e11d48" strokeWidth="1.2" strokeLinejoin="round" />
-              <path d="M18 19 L10 10 L21 15 Z" fill="#fff1f2" stroke="#1b120c" strokeWidth="1.8" strokeLinejoin="round" />
-              <path d="M46 19 L54 10 L43 15 Z" fill="#fff1f2" stroke="#1b120c" strokeWidth="1.8" strokeLinejoin="round" />
-              <polygon points="32,7 38,20 26,20" fill="#e11d48" stroke="#1b120c" strokeWidth="1.4" strokeLinejoin="round" />
-              <circle cx="32" cy="17.5" r="2.2" fill="#fde047" />
-              <rect x="11" y="22.5" width="42" height="3.8" rx="1.5" fill="#e11d48" stroke="#1b120c" strokeWidth="1.4" />
+              {/* Celestial starlight scholar hat with brass armillary ring & feather quill */}
+              <ellipse cx="32" cy="24" rx="26" ry="5.5" fill="#172554" stroke="#fbbf24" strokeWidth="2" />
+              <path d="M16 23 L25 8 Q34 2 44 10 L48 23 Z" fill="#1e3a8a" stroke="#0f172a" strokeWidth="2.2" strokeLinejoin="round" />
+              <path d="M22 20 Q32 13 42 20" fill="none" stroke="#7dd3fc" strokeWidth="1.4" />
+              {/* Brass astrolabe ring */}
+              <ellipse cx="32" cy="15" rx="15" ry="4.5" transform="rotate(-14 32 15)" fill="none" stroke="#fbbf24" strokeWidth="2" />
+              {/* Ivory comet-quill feather */}
+              <path d="M40 16 Q50 5 57 3 Q53 12 43 18 Z" fill="#e0f2fe" stroke="#0f172a" strokeWidth="1.4" strokeLinejoin="round" />
+              <line x1="40" y1="16" x2="55" y2="5" stroke="#fbbf24" strokeWidth="1.1" />
+              {/* Crescent moon emblem & stars */}
+              <circle cx="31" cy="15" r="4.2" fill="#fde047" stroke="#0f172a" strokeWidth="1.2" />
+              <circle cx="33" cy="14.3" r="3.4" fill="#1e3a8a" />
+              <circle cx="17" cy="13" r="1.6" fill="#fef08a" />
+              <circle cx="49" cy="19" r="1.4" fill="#7dd3fc" />
             </g>
           )}
-          {acc.badgeType === 'chrono_chef' && (
+          {acc.badgeType === 'cinder_smith' && (
             <g>
-              <circle cx="21" cy="12" r="8.2" fill="#f8fafc" stroke="#1b120c" strokeWidth="2.2" />
-              <circle cx="43" cy="12" r="8.2" fill="#f8fafc" stroke="#1b120c" strokeWidth="2.2" />
-              <circle cx="32" cy="9.5" r="9.8" fill="#ffffff" stroke="#1b120c" strokeWidth="2.2" />
-              <circle cx="21" cy="12.5" r="7" fill="#f8fafc" />
-              <circle cx="43" cy="12.5" r="7" fill="#f8fafc" />
-              <circle cx="32" cy="10.2" r="8.6" fill="#ffffff" />
-              <rect x="17" y="16" width="30" height="9" rx="2" fill="#f1f5f9" stroke="#1b120c" strokeWidth="2" />
-              <path d="M23 16 L23 25 M32 15 L32 25 M41 16 L41 25" stroke="#cbd5e1" strokeWidth="1.4" />
-              <rect x="16.5" y="22" width="31" height="3.8" rx="1.4" fill="#f59e0b" stroke="#1b120c" strokeWidth="1.3" />
-              <circle cx="41" cy="29" r="5.6" fill="#fef3c7" fillOpacity="0.45" stroke="#1b120c" strokeWidth="2.8" />
-              <circle cx="41" cy="29" r="5.6" fill="none" stroke="#f59e0b" strokeWidth="1.6" />
-              <path d="M41 29 L41 25.8 M41 29 L43.6 30" stroke="#78350f" strokeWidth="1.2" strokeLinecap="round" />
+              {/* Riveted volcanic smith helmet with glowing welding goggles */}
+              <path d="M13 26 A19 17 0 0 1 51 26 Z" fill="#292524" stroke="#0c0a09" strokeWidth="2.4" strokeLinejoin="round" />
+              <path d="M29 9 L35 9 L36 22 L28 22 Z" fill="#f97316" stroke="#0c0a09" strokeWidth="1.6" />
+              <rect x="11" y="21.5" width="42" height="5.5" rx="2.5" fill="#44403c" stroke="#0c0a09" strokeWidth="2" />
+              {/* Brass goggles perched on rim */}
+              <circle cx="24" cy="21" r="5.2" fill="#78350f" stroke="#fbbf24" strokeWidth="2" />
+              <circle cx="40" cy="21" r="5.2" fill="#78350f" stroke="#fbbf24" strokeWidth="2" />
+              <circle cx="24" cy="21" r="3.3" fill="#fef08a" />
+              <circle cx="40" cy="21" r="3.3" fill="#fde047" />
+              <circle cx="22.8" cy="19.8" r="1.1" fill="#ffffff" />
+              <circle cx="38.8" cy="19.8" r="1.1" fill="#ffffff" />
+              <rect x="29.5" y="19.5" width="5" height="2.8" rx="1" fill="#fbbf24" />
+              {/* Glowing ember rivets */}
+              <circle cx="17" cy="16" r="1.3" fill="#f97316" />
+              <circle cx="47" cy="16" r="1.3" fill="#f97316" />
             </g>
           )}
-          {acc.badgeType === 'captain_barnacle' && (
+          {acc.badgeType === 'myco_brewer' && (
             <g>
-              <path d="M6 25 Q18 11 32 7 Q46 11 58 25 Q32 21 6 25 Z" fill="#1e293b" stroke="#1b120c" strokeWidth="2.6" strokeLinejoin="round" />
-              <path d="M9 24 Q20 13 32 9 Q44 13 55 24" fill="none" stroke="#fbbf24" strokeWidth="2.2" strokeLinecap="round" />
-              <path d="M44 14 Q52 4 58 7 Q54 16 46 18 Z" fill="#2dd4bf" stroke="#1b120c" strokeWidth="1.7" strokeLinejoin="round" />
-              <path d="M47 16 L54 9" stroke="#ccfbf1" strokeWidth="1.2" strokeLinecap="round" />
-              <circle cx="32" cy="17.5" r="4.2" fill="#e2e8f0" stroke="#1b120c" strokeWidth="1.4" />
-              <circle cx="30.6" cy="17" r="0.9" fill="#0f172a" />
-              <circle cx="33.4" cy="17" r="0.9" fill="#0f172a" />
-              <path d="M30 20 L34 20" stroke="#0f172a" strokeWidth="1" />
-            </g>
-          )}
-          {acc.badgeType === 'solaris_prism' && (
-            <g>
-              <g stroke="#1b120c" strokeWidth="3.8" strokeLinecap="round">
-                <line x1="32" y1="3" x2="32" y2="12" />
-                <line x1="17" y1="7" x2="22" y2="14" />
-                <line x1="47" y1="7" x2="42" y2="14" />
-                <line x1="9" y1="16" x2="17" y2="19" />
-                <line x1="55" y1="16" x2="47" y2="19" />
-              </g>
-              <g stroke="#fde047" strokeWidth="2.2" strokeLinecap="round">
-                <line x1="32" y1="3" x2="32" y2="12" />
-                <line x1="17" y1="7" x2="22" y2="14" />
-                <line x1="47" y1="7" x2="42" y2="14" />
-                <line x1="9" y1="16" x2="17" y2="19" />
-                <line x1="55" y1="16" x2="47" y2="19" />
-              </g>
-              <path d="M15 24 Q32 10 49 24" fill="none" stroke="#1b120c" strokeWidth="4.4" strokeLinecap="round" />
-              <path d="M15 24 Q32 10 49 24" fill="none" stroke="#fbbf24" strokeWidth="2.4" strokeLinecap="round" />
-              <polygon points="32,8 37,16 32,24 27,16" fill="#7dd3fc" stroke="#1b120c" strokeWidth="1.6" strokeLinejoin="round" />
-              <polygon points="32,8 37,16 32,16" fill="#f472b6" opacity="0.7" />
-              <circle cx="21" cy="18" r="2.2" fill="#f472b6" stroke="#1b120c" strokeWidth="1.1" />
-              <circle cx="43" cy="18" r="2.2" fill="#7dd3fc" stroke="#1b120c" strokeWidth="1.1" />
-            </g>
-          )}
-          {acc.badgeType === 'bone_dj' && (
-            <g>
-              <path d="M12 29 A20 18 0 0 1 52 29" fill="none" stroke="#1b120c" strokeWidth="7.2" strokeLinecap="round" />
-              <path d="M12 29 A20 18 0 0 1 52 29" fill="none" stroke="#e879f9" strokeWidth="3.8" strokeLinecap="round" />
-              <path d="M22 14 A18 16 0 0 1 42 14" fill="none" stroke="#38bdf8" strokeWidth="2" strokeLinecap="round" />
-              <ellipse cx="11" cy="30" rx="5.5" ry="9.2" fill="#38bdf8" stroke="#1b120c" strokeWidth="2.4" />
-              <ellipse cx="11" cy="30" rx="2.4" ry="4.8" fill="#0f172a" />
-              <ellipse cx="53" cy="30" rx="5.5" ry="9.2" fill="#e879f9" stroke="#1b120c" strokeWidth="2.4" />
-              <ellipse cx="53" cy="30" rx="2.4" ry="4.8" fill="#0f172a" />
-              <circle cx="11" cy="30" r="1.4" fill="#e0f2fe" />
-              <circle cx="53" cy="30" r="1.4" fill="#fae8ff" />
-            </g>
-          )}
-          {acc.badgeType === 'tecton' && (
-            <g>
-              <path d="M12 26 A20 18 0 0 1 52 26 Z" fill="#44403c" stroke="#1b120c" strokeWidth="2.4" strokeLinejoin="round" />
-              <path d="M14 25 A18 15 0 0 1 50 25" fill="none" stroke="#f97316" strokeWidth="1.6" />
-              <rect x="27" y="8" width="10" height="17" rx="2" fill="#292524" stroke="#1b120c" strokeWidth="1.8" />
-              <rect x="11" y="22.5" width="42" height="4.8" rx="2" fill="#292524" stroke="#f97316" strokeWidth="1.4" />
-              <circle cx="32" cy="17.5" r="5.2" fill="#f97316" stroke="#1b120c" strokeWidth="1.8" />
-              <circle cx="32" cy="17.5" r="3.4" fill="#fef08a" />
-              <circle cx="31" cy="16.5" r="1.1" fill="#ffffff" />
-              <circle cx="18" cy="20" r="1.2" fill="#f97316" />
-              <circle cx="46" cy="20" r="1.2" fill="#f97316" />
+              {/* Sculptural bioluminescent toadstool cap */}
+              <path d="M9 26 Q13 18 32 18 Q51 18 55 26 Q32 30 9 26 Z" fill="#fde68a" stroke="#1b1814" strokeWidth="1.8" />
+              <path d="M8 25 Q11 5 32 4 Q53 5 56 25 Q32 21 8 25 Z" fill="#0f766e" stroke="#042f2e" strokeWidth="2.4" strokeLinejoin="round" />
+              <path d="M12 22 Q32 15 52 22" fill="none" stroke="#2dd4bf" strokeWidth="1.8" opacity="0.8" />
+              {/* Glowing spotted cap markings */}
+              <ellipse cx="21" cy="14" rx="4.2" ry="3.2" transform="rotate(-18 21 14)" fill="#5eead4" stroke="#115e59" strokeWidth="1" />
+              <ellipse cx="34" cy="10" rx="4.6" ry="3" fill="#fb7185" stroke="#881337" strokeWidth="1" />
+              <circle cx="45" cy="15" r="3" fill="#fde68a" stroke="#0f766e" strokeWidth="1" />
+              <circle cx="28" cy="18" r="1.8" fill="#fef08a" />
+              {/* Hanging bioluminescent spore drops */}
+              <line x1="15" y1="26" x2="14" y2="32" stroke="#5eead4" strokeWidth="1.2" />
+              <circle cx="14" cy="33" r="1.8" fill="#99f6e4" />
+              <line x1="50" y1="26" x2="51" y2="31" stroke="#fb7185" strokeWidth="1.2" />
+              <circle cx="51" cy="32" r="1.6" fill="#fda4af" />
             </g>
           )}
         </svg>
@@ -581,71 +548,46 @@ export function MelonPortrait({ characterId, size = 64, locked = false, classNam
             <div className="absolute right-[18%] bottom-[18%] w-1.5 h-1.5 rounded-full bg-[#fbbf24]" />
           </div>
         )}
-        {!locked && acc.badgeType === 'magneto_pup' && (
-          <>
-            <div className="absolute top-[25%] inset-x-0 h-[15%] bg-[#1e293b]/95 border-y-2 border-[#38bdf8] flex items-center justify-center gap-1.5">
-              <div className="w-2.5 h-1.5 rounded-full bg-[#38bdf8]" />
-              <div className="w-2.5 h-1.5 rounded-full bg-[#f43f5e]" />
+        {!locked && acc.badgeType === 'necromancer' && (
+          <div className="absolute inset-x-0 bottom-0 h-[35%] pointer-events-none">
+            <div className="absolute inset-0 bg-[#161a1e] border-t-2 border-[#3ee89b]" />
+            <div className="absolute left-1/2 -translate-x-1/2 top-[2px] w-[42%] h-[3px] rounded-full bg-[#c9c2b2]" />
+            <div className="absolute left-1/2 -translate-x-1/2 top-[34%] w-[34%] h-[3px] rounded-full bg-[#9ea099]" />
+            <div className="absolute left-1/2 -translate-x-1/2 top-[8%] w-3 h-3 rounded-full bg-[#dcd5c7] border border-[#161a1e] flex items-center justify-center">
+              <div className="w-1.5 h-1 rounded-full bg-[#3ee89b]" />
             </div>
-            <div className="absolute inset-x-0 bottom-0 h-[24%] bg-[#0f172a] border-t-2 border-[#38bdf8] flex items-center justify-center gap-2">
-              <div className="w-2 h-2 rounded-sm bg-[#38bdf8]" />
-              <div className="w-4 h-1.5 rounded-full bg-[#94a3b8]" />
-              <div className="w-2 h-2 rounded-sm bg-[#f43f5e]" />
-            </div>
-          </>
+            <div className="absolute left-[10%] top-[2px] w-2.5 h-2 rounded-full bg-[#c9c2b2] border border-[#161a1e]" />
+            <div className="absolute right-[10%] top-[2px] w-2.5 h-2 rounded-full bg-[#c9c2b2] border border-[#161a1e]" />
+          </div>
         )}
-        {!locked && acc.badgeType === 'origami_ronin' && (
+        {!locked && acc.badgeType === 'astra_scribe' && (
           <div className="absolute inset-x-0 bottom-0 h-[34%] pointer-events-none">
-            <div className="absolute inset-0 bg-[#fff1f2] border-t-2 border-[#1b120c]" />
-            <div className="absolute inset-0 bg-gradient-to-tr from-[#e11d48] via-[#e11d48] to-transparent [clip-path:polygon(0_0,58%_100%,0_100%)]" />
-            <div className="absolute inset-0 bg-gradient-to-tl from-[#fffdf7] via-[#ffe4e6] to-transparent [clip-path:polygon(100%_0,42%_100%,100%_100%)] border-l border-[#1b120c]" />
-            <div className="absolute inset-x-0 bottom-[10%] h-[22%] bg-[#e11d48] border-y border-[#1b120c]" />
+            <div className="absolute inset-0 bg-[#172554] border-t-2 border-[#fbbf24]" />
+            <div className="absolute left-1/2 -translate-x-1/2 top-0 w-0 h-0 border-l-[10px] border-r-[10px] border-t-[12px] border-l-transparent border-r-transparent border-t-[#f8fafc]" />
+            <div className="absolute left-1/2 -translate-x-1/2 top-[38%] w-3 h-3 rounded-full bg-[#7dd3fc] border border-[#fbbf24]" />
+            <div className="absolute left-[18%] bottom-[18%] w-1.5 h-1.5 rounded-full bg-[#fde047]" />
+            <div className="absolute right-[18%] top-[28%] w-1.5 h-1.5 rounded-full bg-[#fde047]" />
+            <div className="absolute right-[14%] bottom-0 w-[14%] h-[85%] bg-[#38bdf8] border-x border-[#fbbf24]/80" />
           </div>
         )}
-        {!locked && acc.badgeType === 'chrono_chef' && (
-          <div className="absolute inset-x-0 bottom-0 h-[34%] pointer-events-none">
-            <div className="absolute inset-0 bg-[#f8fafc] border-t-2 border-[#334155]" />
-            <div className="absolute left-1/2 -translate-x-1/2 top-0 w-0 h-0 border-l-[9px] border-r-[9px] border-t-[9px] border-l-transparent border-r-transparent border-t-[#f59e0b]" />
-            <div className="absolute left-[32%] top-[42%] w-1.5 h-1.5 rounded-full bg-[#d97706] border border-[#78350f]" />
-            <div className="absolute right-[32%] top-[42%] w-1.5 h-1.5 rounded-full bg-[#d97706] border border-[#78350f]" />
-            <div className="absolute left-[32%] bottom-[16%] w-1.5 h-1.5 rounded-full bg-[#d97706] border border-[#78350f]" />
-            <div className="absolute right-[32%] bottom-[16%] w-1.5 h-1.5 rounded-full bg-[#d97706] border border-[#78350f]" />
-          </div>
-        )}
-        {!locked && acc.badgeType === 'captain_barnacle' && (
-          <div className="absolute inset-x-0 bottom-0 h-[32%] pointer-events-none">
-            <div className="absolute inset-0 bg-[#1e293b] border-t-2 border-[#fbbf24]" />
-            <div className="absolute left-0 top-0 w-[26%] h-[42%] bg-[#fbbf24] rounded-br-md border-r border-b border-[#1b120c]" />
-            <div className="absolute right-0 top-0 w-[26%] h-[42%] bg-[#fbbf24] rounded-bl-md border-l border-b border-[#1b120c]" />
-            <div className="absolute left-1/2 -translate-x-1/2 top-[2px] w-0 h-0 border-l-[8px] border-r-[8px] border-t-[11px] border-l-transparent border-r-transparent border-t-[#2dd4bf]" />
-            <div className="absolute left-1/2 -translate-x-1/2 bottom-[14%] w-3.5 h-2.5 rounded-sm bg-[#fbbf24] border border-[#1b120c]" />
-          </div>
-        )}
-        {!locked && acc.badgeType === 'solaris_prism' && (
-          <div className="absolute inset-x-0 bottom-0 h-[30%] pointer-events-none">
-            <div className="absolute inset-0 bg-gradient-to-r from-[#fef08a] via-[#ffffff] to-[#7dd3fc] border-t-2 border-[#f59e0b]" />
-            <div className="absolute left-1/2 -translate-x-1/2 top-[15%] w-3 h-3 rotate-45 bg-[#f472b6] border border-[#f59e0b]" />
-            <div className="absolute left-[14%] top-[18%] w-2 h-2 rotate-45 bg-[#7dd3fc] border border-[#f59e0b]" />
-            <div className="absolute right-[14%] top-[18%] w-2 h-2 rotate-45 bg-[#fde047] border border-[#f59e0b]" />
-          </div>
-        )}
-        {!locked && acc.badgeType === 'bone_dj' && (
-          <div className="absolute inset-x-0 bottom-0 h-[30%] pointer-events-none">
-            <div className="absolute inset-0 bg-[#18181b] border-t-2 border-[#e879f9]" />
-            <div className="absolute left-0 top-0 w-[30%] h-full border-r-2 border-[#38bdf8] bg-[#0f172a]/80" />
-            <div className="absolute right-0 top-0 w-[30%] h-full border-l-2 border-[#e879f9] bg-[#2e1065]/60" />
-            <div className="absolute left-1/2 -translate-x-1/2 top-[28%] w-3 h-1 rounded-full bg-[#38bdf8]" />
-            <div className="absolute left-1/2 -translate-x-1/2 bottom-[22%] w-5 h-1 rounded-full bg-[#e879f9]" />
-          </div>
-        )}
-        {!locked && acc.badgeType === 'tecton' && (
-          <div className="absolute inset-x-0 bottom-0 h-[30%] pointer-events-none">
-            <div className="absolute inset-0 bg-[#292524] border-t-2 border-[#f97316]" />
-            <div className="absolute left-[22%] inset-y-0 w-[2px] bg-[#f97316] rotate-12" />
-            <div className="absolute right-[24%] inset-y-0 w-[2px] bg-[#f97316] -rotate-12" />
-            <div className="absolute left-1/2 -translate-x-1/2 top-[28%] w-3.5 h-3 rounded-sm bg-[#44403c] border border-[#f97316] flex items-center justify-center">
-              <div className="w-1.5 h-1.5 rounded-full bg-[#fef08a]" />
+        {!locked && acc.badgeType === 'cinder_smith' && (
+          <div className="absolute inset-x-0 bottom-0 h-[35%] pointer-events-none">
+            <div className="absolute inset-0 bg-[#431407] border-t-2 border-[#fbbf24]" />
+            <div className="absolute inset-x-[16%] inset-y-0 bg-[#7c2d12] border-x-2 border-[#292524]" />
+            <div className="absolute left-[16%] top-[12%] w-1.5 h-1.5 rounded-full bg-[#fbbf24]" />
+            <div className="absolute right-[16%] top-[12%] w-1.5 h-1.5 rounded-full bg-[#fbbf24]" />
+            <div className="absolute inset-x-0 bottom-[22%] h-[22%] bg-[#292524] border-y border-[#f97316] flex items-center justify-center">
+              <div className="w-3.5 h-2.5 rounded-sm bg-[#fbbf24] border border-[#0c0a09]" />
             </div>
+          </div>
+        )}
+        {!locked && acc.badgeType === 'myco_brewer' && (
+          <div className="absolute inset-x-0 bottom-0 h-[34%] pointer-events-none">
+            <div className="absolute inset-0 bg-[#134e4a] border-t-2 border-[#fde68a]" />
+            <div className="absolute inset-x-0 top-0 h-[26%] bg-[#0f766e] border-b border-[#5eead4]/70" />
+            <div className="absolute left-[16%] top-[36%] w-2.5 h-4 rounded-b-full bg-[#5eead4] border border-[#042f2e]" />
+            <div className="absolute left-1/2 -translate-x-1/2 top-[34%] w-2.5 h-4 rounded-b-full bg-[#fb7185] border border-[#4c0519]" />
+            <div className="absolute right-[16%] top-[36%] w-2.5 h-4 rounded-b-full bg-[#fde047] border border-[#422006]" />
           </div>
         )}
         {!locked && acc.badgeType === 'ghost' && (

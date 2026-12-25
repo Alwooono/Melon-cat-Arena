@@ -24,7 +24,8 @@ export const WIN_BADGE_META: Record<
   mirror_arena: { priority: 8, label: 'MIRR', bg: 'linear-gradient(145deg, #d7e3ff 0%, #5a7de8 100%)', border: '#2e499e', text: '#ffffff' },
   junkyard: { priority: 9, label: 'JUNK', bg: 'linear-gradient(145deg, #f7d9b5 0%, #c77b36 100%)', border: '#7a4515', text: '#ffffff' },
   gym: { priority: 10, label: 'GYM', bg: 'linear-gradient(145deg, #ffd6c9 0%, #d94336 100%)', border: '#8c1e15', text: '#ffffff' },
-  boss_rush: { priority: 11, label: 'RUSH', bg: 'linear-gradient(145deg, #ffe98a 0%, #d9264a 100%)', border: '#8c0d29', text: '#ffffff' },
+  graveyard: { priority: 11, label: 'GRV', bg: 'linear-gradient(145deg, #86efac 0%, #15803d 100%)', border: '#052e16', text: '#ecfdf5' },
+  boss_rush: { priority: 12, label: 'RUSH', bg: 'linear-gradient(145deg, #ffe98a 0%, #d9264a 100%)', border: '#8c0d29', text: '#ffffff' },
 };
 
 const VALID_WIN_BADGES = new Set<string>(Object.keys(WIN_BADGE_META));
@@ -80,6 +81,7 @@ export function createFreshSave(): SaveData {
     mirrorArenaCleared: false,
     junkyardCleared: false,
     gymCleared: false,
+    graveyardCleared: false,
     bossRushCleared: false,
     maxSpeedPctReached: 0,
     vsCompletions: 0,
@@ -193,6 +195,7 @@ function sanitizeSaveData(raw: unknown): SaveData {
     mirrorArenaCleared: Boolean(parsed.mirrorArenaCleared),
     junkyardCleared: Boolean(parsed.junkyardCleared),
     gymCleared: Boolean(parsed.gymCleared),
+    graveyardCleared: Boolean(parsed.graveyardCleared),
     bossRushCleared: Boolean(parsed.bossRushCleared),
     maxSpeedPctReached: Number(parsed.maxSpeedPctReached) || 0,
     vsCompletions: Math.max(0, Number(parsed.vsCompletions) || 0),
@@ -398,15 +401,16 @@ export function evaluateNewUnlocks(
   if (save.totalBurnTicks >= 300 || save.totalBurnsApplied >= 100) unlockChar('fuel_technician', 'Applied 100 burns or 300 burn ticks');
   if (save.burningKills >= 40) unlockChar('forest_burner', 'Defeated 40 burning enemies');
   if (save.totalHealed >= 2000 && save.totalBossesDefeated >= 3) unlockChar('brewster', 'Healed 2,000 HP & beat 3 bosses');
-  // 8 Brand-new signature character challenges
+  // Preserved signature character challenge
   if (save.totalDashes >= 60 && save.totalHealed >= 1500) unlockChar('conductor_vex', 'Dashed 60 times & healed 1,500 HP');
-  if (save.totalSeeds >= 1200 && save.engineeringKills >= 120) unlockChar('magneto_pup', '1,200 Seeds & 120 Engineering kills');
-  if (save.meleeOnlyBestWave >= 8 || save.dodgesTriggered >= 60) unlockChar('origami_ronin', 'Wave 8 melee-only or 60 dodges');
-  if (save.tierFourMerges >= 2 || save.totalHealed >= 3500) unlockChar('chrono_chef', '2 Tier IV merges or 3,500 HP healed');
-  if (save.totalBossesDefeated >= 5) unlockChar('captain_barnacle', 'Defeated 5 bosses');
-  if (save.maxDangerUnlocked >= 1 || save.frostKills >= 80) unlockChar('solaris_prism', 'Unlocked Danger 1 or 80 Frost kills');
-  if (save.totalKills >= 800 || save.vsCompletions >= 2) unlockChar('bone_dj', '800 kills or 2 VS matches');
-  if (save.totalDamageTaken >= 3000 || save.thornsDamageDealt >= 500) unlockChar('tecton', '3,000 damage taken or 500 Thorns dmg');
+  // Preserved Realm Expansion challenge unlocks
+  if (save.mirrorArenaCleared || save.totalBossesDefeated >= 8) unlockChar('astra_scribe', 'Cleared Mirror Arena or defeated 8 bosses');
+  if (save.totalBurnsApplied >= 120 || save.burningKills >= 60) unlockChar('cinder_smith', 'Applied 120+ burns or 60+ burning kills');
+  if (save.totalHealed >= 500 || (context.wonRun && context.danger >= 2) || save.maxDangerUnlocked >= 3) {
+    unlockChar('myco_brewer', 'Healed 500+ HP or won on Danger 2+');
+  }
+  // Necromancer: unlocked by clearing The Graveyard (Wave 10 — Lord Sepulcher)
+  if (save.graveyardCleared) unlockChar('necromancer', 'Cleared The Graveyard (W10)');
 
   return events;
 }
@@ -482,12 +486,9 @@ export function getUnlockProgressText(id: CharacterId, save: SaveData): string {
     case 'forest_burner': return `Burning Kills ${Math.min(save.burningKills, 40)}/40`;
     case 'brewster': return `Heal ${Math.min(save.totalHealed, 2000)}/2,000 · Bosses ${Math.min(save.totalBossesDefeated, 3)}/3`;
     case 'conductor_vex': return `Dash ${Math.min(save.totalDashes, 60)}/60 · Heal ${Math.min(save.totalHealed, 1500)}/1,500`;
-    case 'magneto_pup': return `Seeds ${Math.min(save.totalSeeds, 1200)}/1,200 · Eng ${Math.min(save.engineeringKills, 120)}/120`;
-    case 'origami_ronin': return `Melee W${Math.min(save.meleeOnlyBestWave, 8)}/8 or Dodge ${Math.min(save.dodgesTriggered, 60)}/60`;
-    case 'chrono_chef': return `T4 ${Math.min(save.tierFourMerges, 2)}/2 or Heal ${Math.min(save.totalHealed, 3500)}/3,500`;
-    case 'captain_barnacle': return `Bosses ${Math.min(save.totalBossesDefeated, 5)}/5`;
-    case 'solaris_prism': return `D1 (${save.maxDangerUnlocked >= 1 ? 'Done' : 'No'}) or Frost ${Math.min(save.frostKills, 80)}/80`;
-    case 'bone_dj': return `Kills ${Math.min(save.totalKills, 800)}/800 or VS ${Math.min(save.vsCompletions, 2)}/2`;
-    case 'tecton': return `Dmg ${Math.min(save.totalDamageTaken, 3000)}/3,000 or Thorns ${Math.min(save.thornsDamageDealt, 500)}/500`;
+    case 'astra_scribe': return `Mirror (${save.mirrorArenaCleared ? 'Done' : 'No'}) or Bosses ${Math.min(save.totalBossesDefeated, 8)}/8`;
+    case 'cinder_smith': return `Burns ${Math.min(save.totalBurnsApplied, 120)}/120 or Burn Kills ${Math.min(save.burningKills, 60)}/60`;
+    case 'myco_brewer': return `Heal ${Math.min(save.totalHealed, 500)}/500 or Win D2+`;
+    case 'necromancer': return save.graveyardCleared ? 'Unlocked!' : 'Beat Wave 10 of The Graveyard';
   }
 }

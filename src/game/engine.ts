@@ -16,6 +16,7 @@ import {
   FUN_ABILITIES,
   FUN_ABILITY_MAP,
   GLOBAL_PLAYER_DMG_MULT,
+  GRAVEYARD_WAVES,
   GYM_WAVES,
   ITEM_MAP,
   JUNKYARD_WAVES,
@@ -29,6 +30,12 @@ import {
   getBossRushReward,
   getGymMuscleBonuses,
   getGymMuscleStage,
+  getNecroGhostTitle,
+  getNecroMasteryLv,
+  getNecroSkeletonTitle,
+  getNecroSummonCap,
+  getNecroSummonCost,
+  getNecroSummonScale,
   getPlayerBinding,
   getShopInflationMult,
   REGULAR_ITEMS,
@@ -218,7 +225,49 @@ interface Enemy {
   burnIsDouble?: boolean;
   burnSpreadGen?: 0 | 1;
   armorShred?: number;
-  origamiMarks?: number;
+  // Realm & Necromancer statuses
+  cursedTimer?: number;
+  cursedOwnerSlot?: PlayerSlotIndex | -1;
+  starMarkedTimer?: number;
+  starMarkedOwnerSlot?: PlayerSlotIndex | -1;
+  slaggedTimer?: number;
+  slaggedOwnerSlot?: PlayerSlotIndex | -1;
+  sporedTimer?: number;
+  sporedOwnerSlot?: PlayerSlotIndex | -1;
+  reactionCooldown?: number;
+  sporeTickAccum?: number;
+  soulBoundTimer?: number;
+  soulBoundOwnerSlot?: PlayerSlotIndex | -1;
+  witherTimer?: number;
+  witherAmount?: number;
+  witherSourceSlot?: PlayerSlotIndex | -1;
+}
+
+interface RealmSummon {
+  id: number;
+  kind: 'spectral_ghost' | 'skeleton_warrior' | 'mushroom_turret';
+  ownerSlot: PlayerSlotIndex;
+  tier: WeaponTier;
+  necroFamily?: 'skull' | 'scythe';
+  evolutionLv?: 1 | 2 | 3 | 4 | 5 | 6;
+  shriekTimer?: number;
+  leapTimer?: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  hp: number;
+  maxHp: number;
+  damage: number;
+  range: number;
+  life: number;
+  maxLife: number;
+  attackTimer: number;
+  attackCooldown: number;
+  angle: number;
+  phaseOffset: number;
+  hitFlash?: number;
 }
 
 interface SummonEntity {
@@ -546,19 +595,26 @@ interface PlayerState {
   mechShoulderTimer?: number;
   mechEmpTimer?: number;
   mechRocketTimer?: number;
-  // 8 Signature Expansion runtime fields
-  magnetPolarity?: 'north' | 'south';
-  burrowTimer?: number;
-  tidalSurgeTimer?: number;
-  craneDashTimer?: number;
-  eclipseTimer?: number;
-  eclipseAngle?: number;
-  prismNodes?: Array<{ x: number; y: number; ang: number }>;
-  hypeCharge?: number;
-  dancerCount?: number;
-  dancerOverdriveTimer?: number;
-  dancerFireTimer?: number;
-  origamiMarks?: number;
+  // Necromancer private Souls & summon family state
+  souls?: number;
+  totalSoulsEarned?: number;
+  necroFamily?: 'skull' | 'scythe' | null;
+  necroSummonCd?: number;
+  // Realm & Necromancer statuses (VS mode & HUD)
+  cursedTimer?: number;
+  cursedOwnerSlot?: PlayerSlotIndex | -1;
+  starMarkedTimer?: number;
+  starMarkedOwnerSlot?: PlayerSlotIndex | -1;
+  slaggedTimer?: number;
+  slaggedOwnerSlot?: PlayerSlotIndex | -1;
+  sporedTimer?: number;
+  sporedOwnerSlot?: PlayerSlotIndex | -1;
+  reactionCooldown?: number;
+  sporeTickAccum?: number;
+  soulBoundTimer?: number;
+  soulBoundOwnerSlot?: PlayerSlotIndex | -1;
+  witherTimer?: number;
+  witherAmount?: number;
 }
 
 const uid = (() => {
@@ -665,15 +721,19 @@ export class MelonCatEngine {
 
   private enemies: Enemy[] = [];
   private summons: SummonEntity[] = [];
+  private realmSummons: RealmSummon[] = [];
+  private nextRealmSummonId = 1;
   private deployedStructures: DeployedStructure[] = [];
   private landmines: Landmine[] = [];
   private pools: GroundPool[] = [];
   private beams: BeamEffect[] = [];
-  // 8 Signature Expansion transient arena effects
-  private ovenDomes: Array<{ ownerSlot: PlayerSlotIndex; x: number; y: number; radius: number; timer: number; maxTimer: number; tickTimer: number; dps: number }> = [];
-  private fissures: Array<{ ownerSlot: PlayerSlotIndex; x: number; y: number; vx: number; vy: number; life: number; maxLife: number; radius: number; damage: number; trail: Array<{ x: number; y: number }>; tickTimer: number }> = [];
+  // Transient combat effects (Conductor Vex beats & Necromancer/Lord Sepulcher green-smoke soul drain tethers)
   private beatPulses: Array<{ ownerSlot: PlayerSlotIndex; x: number; y: number; pulsesLeft: number; timer: number; radius: number; damage: number }> = [];
-  private tentacleBursts: Array<{ ownerSlot: PlayerSlotIndex; x: number; y: number; radius: number; life: number; maxLife: number; seed: number }> = [];
+  private soulDrainTethers: Array<{
+    fromX: number; fromY: number; toX: number; toY: number;
+    targetEnemyId?: number; targetPlayerSlot?: PlayerSlotIndex;
+    life: number; maxLife: number; color: string; isBoss?: boolean; seed: number;
+  }> = [];
   private delayedSlashes: DelayedSlash[] = [];
   private delayedMortars: DelayedMortar[] = [];
   private telegraphs: SpawnTelegraph[] = [];
@@ -833,6 +893,7 @@ export class MelonCatEngine {
     if (this.lobby.mode === 'mirror_arena') return 'mirror_maze';
     if (this.lobby.mode === 'junkyard') return 'junkyard';
     if (this.lobby.mode === 'gym') return 'gym';
+    if (this.lobby.mode === 'graveyard') return 'graveyard';
     if (this.lobby.mode === 'vs') return 'colosseum';
     if (this.lobby.mode === 'boss_rush') return 'boss_rush';
     return CHARACTER_MAP[p1CharId].arenaShape ?? 'standard';
@@ -843,17 +904,19 @@ export class MelonCatEngine {
     if (this.lobby.mode === 'mirror_arena') return MIRROR_ARENA_WAVES;
     if (this.lobby.mode === 'junkyard') return JUNKYARD_WAVES;
     if (this.lobby.mode === 'gym') return GYM_WAVES;
+    if (this.lobby.mode === 'graveyard') return GRAVEYARD_WAVES;
     if (this.lobby.mode === 'boss_rush') return BOSS_RUSH_WAVES;
     if (this.lobby.mode === 'vs') return VS_MAX_ROUNDS;
     return MAX_WAVES;
   }
 
-  private getActiveWaveMusicMode(): 'wave' | 'boss' | 'big_al' | 'chrono_rind' | 'd0' | 'd1' | 'd2' | 'd3' | 'd4' | 'd5' | 'vs' {
+  private getActiveWaveMusicMode(): 'wave' | 'boss' | 'big_al' | 'chrono_rind' | 'd0' | 'd1' | 'd2' | 'd3' | 'd4' | 'd5' | 'vs' | 'grave_wave' | 'grave_boss' {
     if (this.lobby.mode === 'vs') return 'vs';
     if (this.lobby.mode === 'boss_rush') {
       const id = BOSS_RUSH_ORDER[Math.min(BOSS_RUSH_ORDER.length - 1, Math.max(0, this.wave - 1))];
       return BOSS_ARCHETYPE_MAP[id].musicTrack;
     }
+    if (this.lobby.mode === 'graveyard') return this.isBossWave ? 'grave_boss' : 'grave_wave';
     if (this.isBossWave) return this.lobby.mode === 'gym' ? 'big_al' : 'boss';
     if (this.lobby.mode === 'standard') return DANGER_MAP[this.danger].musicTrack;
     return 'wave';
@@ -1107,7 +1170,13 @@ export class MelonCatEngine {
       this.emitSnapshot();
       return;
     }
-    // 8 SIGNATURE EXPANSION: Dash-replacing Active Abilities!
+    // NECROMANCER: No dash! Spends private Souls to summon Spectral Ghosts (Skull) or Skeleton Warriors (Scythe)!
+    if (def.isNecromancer) {
+      soundEngine.unlock();
+      this.triggerNecroSoulSummon(p);
+      return;
+    }
+    // SIGNATURE EXPANSION: Dash-replacing Active Abilities!
     if (def.dashAbility) {
       if (p.dashCooldownTimer > 0) return;
       soundEngine.unlock();
@@ -1168,456 +1237,156 @@ export class MelonCatEngine {
     const dy = moveLen > 0.1 ? mv.y / moveLen : 0;
     const baseDmg = Math.max(12, Math.round((28 + p.stats.elementalDmg * 2.2 + p.stats.meleeDmg * 1.4 + this.wave * 3) * (1 + p.stats.damagePct / 100) * GLOBAL_PLAYER_DMG_MULT));
     this.save.totalDashes += 1;
+    if (ability === 'soul_summon') {
+      this.triggerNecroSoulSummon(p);
+      return;
+    }
+    if (ability === 'page_fold' || ability === 'bellows_puff' || ability === 'puff_hop') {
+      this.triggerRealmDashAbility(p, ability, dx, dy, cdScale, baseDmg);
+      return;
+    }
     soundEngine.playSignatureAbility(ability);
 
-    switch (ability) {
-      case 'drop_beat': {
-        p.dashCooldown = Math.max(0.25, 4.2 / cdScale);
-        p.dashCooldownTimer = p.dashCooldown;
-        this.beatPulses.push({ ownerSlot: p.slot, x: p.x, y: p.y, pulsesLeft: 3, timer: 0.02, radius: 180, damage: Math.round(baseDmg * 0.85) });
-        this.spawnText(p.x, p.y - 36, 'DROP THE BEAT!', '#fbbf24', 15);
-        break;
-      }
-      case 'polarity_flip': {
-        p.dashCooldown = Math.max(0.25, 2.6 / cdScale);
-        p.dashCooldownTimer = p.dashCooldown;
-        const nextPol: 'north' | 'south' = p.magnetPolarity === 'north' ? 'south' : 'north';
-        p.magnetPolarity = nextPol;
-        const ringColor = nextPol === 'north' ? '#38bdf8' : '#f43f5e';
-        this.spawnRing(p.x, p.y, 210, ringColor);
-        this.spawnText(p.x, p.y - 38, nextPol === 'north' ? 'NORTH: ATTRACT!' : 'SOUTH: REPEL!', ringColor, 15);
-        if (nextPol === 'north') {
-          // Pull pickups inward + grant shield!
-          for (const pk of this.pickups) { pk.magnetized = true; }
-          const shieldAmt = Math.max(12, Math.round(p.stats.maxHp * 0.08));
-          p.shieldHp = Math.min(Math.round(p.stats.maxHp * 0.4), p.shieldHp + shieldAmt);
-          for (const e of this.enemies) {
-            const d = Math.hypot(e.x - p.x, e.y - p.y);
-            if (d <= 220 && d > 10 && e.kind !== 'boss') {
-              e.vx += ((p.x - e.x) / d) * 320;
-              e.vy += ((p.y - e.y) / d) * 320;
-              this.damageEnemy(e, Math.round(baseDmg * 0.5), false, Math.atan2(p.y - e.y, p.x - e.x), 0, p.slot, 0, false);
-            }
-          }
-        } else {
-          // Repel enemies, rivals & deflect projectiles!
-          for (const pr of this.projectiles) {
-            if (!pr.fromPlayer && Math.hypot(pr.x - p.x, pr.y - p.y) <= 230) {
-              pr.fromPlayer = true;
-              pr.ownerSlot = p.slot;
-              const ang = Math.atan2(pr.y - p.y, pr.x - p.x);
-              const spd = Math.max(420, Math.hypot(pr.vx, pr.vy) * 1.3);
-              pr.vx = Math.cos(ang) * spd;
-              pr.vy = Math.sin(ang) * spd;
-              pr.color = '#38bdf8';
-              pr.damage = Math.max(14, baseDmg);
-            }
-          }
-          if (this.lobby.mode === 'vs') {
-            for (const opp of this.players) {
-              if (!opp.alive || opp.vsTeam === p.vsTeam) continue;
-              const d = Math.hypot(opp.x - p.x, opp.y - p.y);
-              if (d <= 220) {
-                const a = Math.atan2(opp.y - p.y, opp.x - p.x);
-                opp.vx += Math.cos(a) * 520; opp.vy += Math.sin(a) * 520;
-                this.damageOpponentPlayer(p, opp, Math.round(baseDmg * 0.9), p.x, p.y, 0);
-              }
-            }
-          } else {
-            for (const e of [...this.enemies]) {
-              const d = Math.hypot(e.x - p.x, e.y - p.y);
-              if (d <= 220) {
-                this.damageEnemy(e, Math.round(baseDmg * 0.9), false, Math.atan2(e.y - p.y, e.x - p.x), 420, p.slot, 0, false);
-              }
-            }
-          }
-        }
-        break;
-      }
-      case 'thousand_fold': {
-        p.dashCooldown = Math.max(0.2, 2.2 / cdScale);
-        p.dashCooldownTimer = p.dashCooldown;
-        p.dashActiveTimer = 0.24;
-        p.craneDashTimer = 0.34;
-        p.dashDirX = dx;
-        p.dashDirY = dy;
-        p.invulnTimer = Math.max(p.invulnTimer, 0.36);
-        this.spawnRing(p.x, p.y, 64, '#fb7185');
-        this.spawnText(p.x, p.y - 32, 'THOUSAND FOLD!', '#fda4af', 14);
-        // Slice enemies around departure & burst petals!
-        for (let k = 0; k < 6; k++) {
-          const a = (Math.PI * 2 * k) / 6;
-          this.particles.push({ x: p.x, y: p.y, vx: Math.cos(a) * 140, vy: Math.sin(a) * 140, size: 5, shape: 'circle', life: 0.45, maxLife: 0.45, color: k % 2 === 0 ? '#fff1f2' : '#fb7185' });
-        }
-        if (this.lobby.mode === 'vs') {
-          for (const opp of this.players) {
-            if (!opp.alive || opp.vsTeam === p.vsTeam) continue;
-            if (Math.hypot(opp.x - p.x, opp.y - p.y) <= 130) this.damageOpponentPlayer(p, opp, Math.round(baseDmg * 0.9), p.x, p.y, 0);
-          }
-        } else {
-          for (const e of [...this.enemies]) {
-            if (Math.hypot(e.x - p.x, e.y - p.y) <= 130 + e.radius) {
-              this.damageEnemy(e, Math.round(baseDmg * 0.95), true, Math.atan2(e.y - p.y, e.x - p.x), 120, p.slot, 0, false);
-            }
-          }
-        }
-        break;
-      }
-      case 'oven_dome': {
-        p.dashCooldown = Math.max(0.4, 5.2 / cdScale);
-        p.dashCooldownTimer = p.dashCooldown;
-        this.ovenDomes.push({
-          ownerSlot: p.slot, x: p.x, y: p.y, radius: 145,
-          timer: 2.6, maxTimer: 2.6, tickTimer: 0.25,
-          dps: Math.max(10, Math.round(baseDmg * 0.7)),
-        });
-        this.spawnText(p.x, p.y - 38, 'TIMER SET: 2.6s!', '#f97316', 14);
-        break;
-      }
-      case 'tidal_surge': {
-        p.dashCooldown = Math.max(0.25, 3.0 / cdScale);
-        p.dashCooldownTimer = p.dashCooldown;
-        p.dashActiveTimer = 0.28;
-        p.tidalSurgeTimer = 0.36;
-        p.dashDirX = dx;
-        p.dashDirY = dy;
-        p.invulnTimer = Math.max(p.invulnTimer, 0.38);
-        this.spawnRing(p.x, p.y, 92, '#2dd4bf');
-        this.spawnText(p.x, p.y - 36, 'TIDAL SURGE!', '#5eead4', 15);
-        this.pools.push({
-          fromPlayer: true, ownerSlot: p.slot, x: p.x, y: p.y, radius: 68,
-          dps: Math.max(6, Math.round(baseDmg * 0.45)), life: 3.4, maxLife: 3.4, tickTimer: 0.2,
-          color: '#0ea5e9',
-        });
-        break;
-      }
-      case 'eclipse_lens': {
-        p.dashCooldown = Math.max(0.4, 4.8 / cdScale);
-        p.dashCooldownTimer = p.dashCooldown;
-        p.eclipseTimer = 2.5;
-        p.eclipseAngle = 0;
-        this.spawnRing(p.x, p.y, 110, '#fde047');
-        this.spawnText(p.x, p.y - 38, 'ECLIPSE LENS!', '#fde047', 15);
-        break;
-      }
-      case 'bass_drop': {
-        p.dashCooldown = Math.max(0.4, 4.5 / cdScale);
-        p.dashCooldownTimer = p.dashCooldown;
-        p.dancerOverdriveTimer = 4.0;
-        this.screenShake = Math.max(this.screenShake, 10);
-        this.spawnRing(p.x, p.y, 200, '#e879f9');
-        this.spawnRing(p.x, p.y, 130, '#38bdf8');
-        this.spawnText(p.x, p.y - 40, 'BASS DROP!!', '#e879f9', 16);
-        if (this.lobby.mode === 'vs') {
-          for (const opp of this.players) {
-            if (!opp.alive || opp.vsTeam === p.vsTeam) continue;
-            if (Math.hypot(opp.x - p.x, opp.y - p.y) <= 205) {
-              this.damageOpponentPlayer(p, opp, Math.round(baseDmg * 1.15), p.x, p.y, 0);
-            }
-          }
-        } else {
-          for (const e of [...this.enemies]) {
-            if (Math.hypot(e.x - p.x, e.y - p.y) <= 205 + e.radius) {
-              this.damageEnemy(e, Math.round(baseDmg * 1.2), true, Math.atan2(e.y - p.y, e.x - p.x), 380, p.slot, 0, false);
-            }
-          }
-        }
-        break;
-      }
-      case 'burrow': {
-        p.dashCooldown = Math.max(0.4, 4.6 / cdScale);
-        p.dashCooldownTimer = p.dashCooldown;
-        p.burrowTimer = 1.2;
-        p.invulnTimer = Math.max(p.invulnTimer, 1.3);
-        this.spawnRing(p.x, p.y, 58, '#b45309');
-        this.spawnText(p.x, p.y - 34, 'BURROWING!', '#fb923c', 14);
-        break;
-      }
+    if (ability === 'drop_beat') {
+      p.dashCooldown = Math.max(0.25, 4.2 / cdScale);
+      p.dashCooldownTimer = p.dashCooldown;
+      this.beatPulses.push({ ownerSlot: p.slot, x: p.x, y: p.y, pulsesLeft: 3, timer: 0.02, radius: 180, damage: Math.round(baseDmg * 0.85) });
+      this.spawnText(p.x, p.y - 36, 'DROP THE BEAT!', '#fbbf24', 15);
     }
   }
 
-  private addBoneDjHype(p: PlayerState, amount: number) {
-    if (!CHARACTER_MAP[p.characterId].isBoneDj) return;
-    p.hypeCharge = (p.hypeCharge ?? 0) + amount;
-    if (p.hypeCharge >= 100) {
-      p.hypeCharge = 0;
-      const cur = p.dancerCount ?? 0;
-      if (cur < 4) {
-        p.dancerCount = cur + 1;
-        this.spawnText(p.x, p.y - 44, `HYPE 100%! DANCER #${p.dancerCount}!`, '#e879f9', 14);
-        soundEngine.playSignatureAbility('bass_drop');
-      } else {
-        p.dancerOverdriveTimer = 3.5;
-        this.spawnText(p.x, p.y - 44, 'MAX HYPE OVERDRIVE!', '#38bdf8', 14);
-      }
-      this.spawnRing(p.x, p.y, 88, '#e879f9');
+  private getNecroWeaponTierSums(p: PlayerState): { skullSum: number; scytheSum: number; family: 'skull' | 'scythe' | null } {
+    let skullSum = 0;
+    let scytheSum = 0;
+    for (const w of p.weapons) {
+      if (w.id === 'skull_of_the_undead') skullSum += w.tier;
+      else if (w.id === 'the_scythe') scytheSum += w.tier;
     }
+    const family: 'skull' | 'scythe' | null =
+      p.necroFamily ?? (skullSum > 0 ? 'skull' : scytheSum > 0 ? 'scythe' : null);
+    return { skullSum, scytheSum, family };
+  }
+
+  private getEffectiveNecroMasteryLv(tierSum: number): 1 | 2 | 3 | 4 | 5 | 6 {
+    const base = getNecroMasteryLv(tierSum);
+    return this.lobby.mode === 'vs' ? (Math.max(3, base) as 1 | 2 | 3 | 4 | 5 | 6) : base;
+  }
+
+  private triggerNecroSoulSummon(p: PlayerState) {
+    if ((p.necroSummonCd ?? 0) > 0) return;
+    const { skullSum, scytheSum, family } = this.getNecroWeaponTierSums(p);
+    const activeFamily: 'skull' | 'scythe' = family ?? (scytheSum > skullSum ? 'scythe' : 'skull');
+    const tierSum = activeFamily === 'skull' ? skullSum : scytheSum;
+    const lv = this.getEffectiveNecroMasteryLv(tierSum);
+    const cost = getNecroSummonCost(activeFamily, lv, p.itemCounts['iron_gate_key'] ?? 0);
+    const souls = p.souls ?? 0;
+    if (souls < cost) {
+      this.spawnText(p.x, p.y - 36, `NEED ${cost} SOULS`, '#9cf6d9', 11);
+      return;
+    }
+    const flute = p.itemCounts['bone_flute'] ?? 0;
+    p.souls = souls - cost;
+    p.necroSummonCd = Math.max(0.18, 0.36 * Math.pow(0.88, flute));
+    p.dashCooldown = p.necroSummonCd;
+    p.dashCooldownTimer = p.necroSummonCd;
+    this.save.totalDashes += 1;
+
+    const kind: RealmSummon['kind'] = activeFamily === 'skull' ? 'spectral_ghost' : 'skeleton_warrior';
+    const angle = Math.random() * Math.PI * 2;
+    this.spawnNecroSummon(p, kind, lv, p.x + Math.cos(angle) * 34, p.y + Math.sin(angle) * 34);
+    soundEngine.playSignatureAbility('soul_summon');
+    const title = activeFamily === 'skull' ? getNecroGhostTitle(lv) : getNecroSkeletonTitle(lv);
+    this.spawnText(p.x, p.y - 40, `RISE: ${title.toUpperCase()}!`, activeFamily === 'skull' ? '#3ee89b' : '#cbd5e1', 12);
+    this.emitSnapshot();
+  }
+
+  private addNecroSouls(p: PlayerState, amount: number, x: number, y: number, bonusLabel?: string) {
+    if (!CHARACTER_MAP[p.characterId].isNecromancer || amount <= 0) return;
+    p.souls = (p.souls ?? 0) + amount;
+    p.totalSoulsEarned = (p.totalSoulsEarned ?? 0) + amount;
+    this.spawnText(x, y - 22, `+${amount} SOUL${amount > 1 ? 'S' : ''}${bonusLabel ? ` ${bonusLabel}` : ''}`, '#3ee89b', 11);
+  }
+
+  private applySoulBoundToEnemy(e: Enemy, dur: number, slot: PlayerSlotIndex) {
+    e.soulBoundTimer = Math.max(e.soulBoundTimer ?? 0, dur);
+    e.soulBoundOwnerSlot = slot;
+    this.checkEnemyStatusReactions(e, slot);
+  }
+
+  private applySoulBoundToPlayer(target: PlayerState, dur: number, slot: PlayerSlotIndex) {
+    target.soulBoundTimer = Math.max(target.soulBoundTimer ?? 0, dur);
+    target.soulBoundOwnerSlot = slot;
+    this.checkPlayerStatusReactions(target, slot);
   }
 
   private applySignatureMeleeHitEnemy(p: PlayerState, e: Enemy, def: (typeof WEAPONS)[number], baseDmg: number) {
     if (e.hp <= 0) return;
-    if (def.id === 'folded_katana') {
-      e.origamiMarks = (e.origamiMarks ?? 0) + 1;
-      if (e.origamiMarks >= 3) {
-        e.origamiMarks = 0;
-        const burstDmg = Math.max(18, Math.round(baseDmg * 2.2));
-        this.spawnRing(e.x, e.y, 64, '#e11d48');
-        this.spawnText(e.x, e.y - e.radius - 14, 'FOLD BURST!', '#fda4af', 14);
-        soundEngine.playSignatureAbility('paper');
-        this.damageEnemy(e, burstDmg, true, 0, 220, p.slot, 0, false);
+    if (def.id === 'the_scythe') {
+      const sbDur = 6.0 + (p.stats.soulbound ?? 0) * 0.08 + (p.itemCounts['lantern_oil'] ?? 0) * 1.5;
+      this.applySoulBoundToEnemy(e, sbDur, p.slot);
+      this.spawnRing(e.x, e.y, 44, '#3ee89b');
+      // Soul-Bound enemies immediately draw nearby spectral/skeleton minions in!
+      for (const s of this.realmSummons) {
+        if (s.ownerSlot === p.slot && s.kind !== 'mushroom_turret' && Math.hypot(e.x - s.x, e.y - s.y) <= 220) {
+          s.attackTimer = Math.min(s.attackTimer, 0.14);
+        }
       }
-    } else if (def.id === 'magma_bore_drill') {
-      e.armorShred = Math.min(0.45, (e.armorShred ?? 0) + 0.05);
-      if (def.burnDuration && def.burnDps) this.applyBurnToEnemy(e, def.burnDuration, def.burnDps, p.slot, 0);
-    } else if (def.id === 'mic_stand_scythe') {
-      this.addBoneDjHype(p, 6);
-      this.healPlayer(p, 1, false);
-    } else if (def.id === 'seismic_fault_hammer' && def.burnDuration && def.burnDps) {
-      this.applyBurnToEnemy(e, def.burnDuration, def.burnDps, p.slot, 0);
+    } else if (def.id === 'forge_hammer') {
+      const slagDur = 5.5 + (p.stats.temper ?? 0) * 0.05;
+      this.applySlaggedToEnemy(e, slagDur, p.slot);
+      this.screenShake = Math.max(this.screenShake, 5);
+      this.spawnRing(e.x, e.y, 68 + (p.stats.temper ?? 0) * 0.4, '#f97316');
+      for (const other of this.enemies) {
+        if (other.id !== e.id && other.hp > 0 && Math.hypot(other.x - e.x, other.y - e.y) <= 72 + other.radius) {
+          this.applySlaggedToEnemy(other, slagDur * 0.75, p.slot);
+          other.hp -= Math.max(2, Math.round(baseDmg * 0.35));
+        }
+      }
+      if ((e.burnTimer ?? 0) > 0 || (e.fueledTimer ?? 0) > 0) {
+        this.checkEnemyStatusReactions(e, p.slot);
+      } else if (Math.random() < 0.35) {
+        this.applyBurnToEnemy(e, 3.0, Math.max(4, Math.round(baseDmg * 0.2)), p.slot, 0);
+      }
+    } else if (def.id === 'mycelium_whip') {
+      const spDur = 6.0 + (p.stats.mycelium ?? 0) * 0.06;
+      if ((e.sporedTimer ?? 0) > 0) {
+        this.spawnRing(e.x, e.y, 58 + (p.stats.mycelium ?? 0) * 0.4, '#2dd4bf');
+        const popDmg = Math.max(6, Math.round(baseDmg * 0.45 + (p.stats.mycelium ?? 0) * 0.5));
+        e.hp -= popDmg;
+        this.spawnText(e.x, e.y - e.radius - 12, `POP ${popDmg}`, '#5eead4', 12);
+      }
+      this.applySporedToEnemy(e, spDur, p.slot);
     }
   }
 
-  private applySignatureMeleeHitVs(p: PlayerState, opp: PlayerState, def: (typeof WEAPONS)[number], wx: number, wy: number, baseDmg: number) {
-    if (def.id === 'folded_katana') {
-      opp.origamiMarks = (opp.origamiMarks ?? 0) + 1;
-      if (opp.origamiMarks >= 3) {
-        opp.origamiMarks = 0;
-        this.spawnRing(opp.x, opp.y, 64, '#e11d48');
-        this.spawnText(opp.x, opp.y - opp.radius - 14, 'FOLD BURST!', '#fda4af', 14);
-        soundEngine.playSignatureAbility('paper');
-        this.damageOpponentPlayer(p, opp, Math.round(baseDmg * 1.65), wx, wy, 0);
-      }
-    } else if (def.id === 'mic_stand_scythe') {
-      this.addBoneDjHype(p, 8);
-      this.healPlayer(p, Math.max(1, Math.round(opp.stats.maxHp * 0.01)), false);
-    } else if ((def.id === 'magma_bore_drill' || def.id === 'seismic_fault_hammer') && def.burnDuration && def.burnDps) {
-      this.applyBurnToPlayer(opp, def.burnDuration, def.burnDps, p.slot, 0);
+  private applySignatureMeleeHitVs(p: PlayerState, opp: PlayerState, def: (typeof WEAPONS)[number], _wx: number, _wy: number, _baseDmg: number) {
+    if (def.id === 'the_scythe') {
+      this.applySoulBoundToPlayer(opp, 6.0 + (p.stats.soulbound ?? 0) * 0.06, p.slot);
+      this.checkPlayerStatusReactions(opp, p.slot);
+    } else if (def.id === 'forge_hammer') {
+      this.applySlaggedToPlayer(opp, 5.5 + (p.stats.temper ?? 0) * 0.04, p.slot);
+      this.checkPlayerStatusReactions(opp, p.slot);
+    } else if (def.id === 'mycelium_whip') {
+      this.applySporedToPlayer(opp, 5.5 + (p.stats.mycelium ?? 0) * 0.04, p.slot);
+      this.checkPlayerStatusReactions(opp, p.slot);
     }
   }
 
-  private updateSignaturePlayerState(p: PlayerState, def: CharacterDef, dt: number) {
-    // Origami Ronin crane dash & Captain Barnacle tidal surge timers
-    if ((p.craneDashTimer ?? 0) > 0) {
-      p.craneDashTimer = Math.max(0, (p.craneDashTimer ?? 0) - dt);
-      if (Math.random() < 0.65) {
-        this.particles.push({ x: p.x, y: p.y, vx: randRange(-40, 40), vy: randRange(-40, 40), size: 4, shape: 'circle', life: 0.35, maxLife: 0.35, color: Math.random() < 0.5 ? '#fff1f2' : '#fb7185' });
-      }
+  private updateSignaturePlayerState(p: PlayerState, _def: CharacterDef, dt: number) {
+    if ((p.necroSummonCd ?? 0) > 0) {
+      p.necroSummonCd = Math.max(0, (p.necroSummonCd ?? 0) - dt);
     }
-    if ((p.tidalSurgeTimer ?? 0) > 0) {
-      p.tidalSurgeTimer = Math.max(0, (p.tidalSurgeTimer ?? 0) - dt);
-      if (Math.random() < 0.6) {
-        this.pools.push({
-          fromPlayer: true, ownerSlot: p.slot, x: p.x, y: p.y, radius: 34,
-          dps: 5, life: 2.2, maxLife: 2.2, tickTimer: 0.25, color: '#0ea5e9',
-        });
-      }
+    if ((p.soulBoundTimer ?? 0) > 0) {
+      p.soulBoundTimer = Math.max(0, (p.soulBoundTimer ?? 0) - dt);
     }
-    // Tecton Subterranean Burrow: invulnerable lava tunnel ending in volcanic geyser eruption!
-    if ((p.burrowTimer ?? 0) > 0) {
-      p.burrowTimer = Math.max(0, (p.burrowTimer ?? 0) - dt);
-      p.invulnTimer = Math.max(p.invulnTimer, 0.2);
-      if (Math.random() < 0.5) {
-        this.particles.push({ x: p.x + randRange(-14, 14), y: p.y + randRange(-10, 10), vx: randRange(-30, 30), vy: randRange(-60, -20), size: 5, shape: 'circle', life: 0.4, maxLife: 0.4, color: Math.random() < 0.5 ? '#f97316' : '#78350f' });
-      }
-      if (p.burrowTimer <= 0) {
-        soundEngine.playSignatureAbility('erupt');
-        this.screenShake = Math.max(this.screenShake, 11);
-        const eruptDmg = Math.max(20, Math.round((48 + p.stats.meleeDmg * 2.4 + this.wave * 5) * (1 + p.stats.damagePct / 100) * GLOBAL_PLAYER_DMG_MULT));
-        this.spawnRing(p.x, p.y, 155, '#f97316');
-        this.spawnRing(p.x, p.y, 96, '#fde047');
-        this.spawnText(p.x, p.y - 38, 'ERUPTION!!', '#fb923c', 16);
-        if (this.lobby.mode === 'vs') {
-          for (const opp of this.players) {
-            if (!opp.alive || opp.vsTeam === p.vsTeam) continue;
-            if (Math.hypot(opp.x - p.x, opp.y - p.y) <= 160) {
-              this.damageOpponentPlayer(p, opp, eruptDmg, p.x, p.y, 0);
-              this.applyBurnToPlayer(opp, 4.0, 12, p.slot, 0);
-            }
-          }
-        } else {
-          for (const e of [...this.enemies]) {
-            if (Math.hypot(e.x - p.x, e.y - p.y) <= 160 + e.radius) {
-              e.armorShred = Math.min(0.45, (e.armorShred ?? 0) + 0.15);
-              this.damageEnemy(e, eruptDmg, true, Math.atan2(e.y - p.y, e.x - p.x), 380, p.slot, 0, false);
-              this.applyBurnToEnemy(e, 4.0, 12, p.slot, 0);
-            }
-          }
-        }
-      }
-    }
-    // Solaris Prism: 3 floating golden Prism Satellites + Eclipse Lens 360° rotating solar cross-beam!
-    if (def.isSolaris) {
-      if (!p.prismNodes || p.prismNodes.length !== 3) {
-        p.prismNodes = [0, 1, 2].map((k) => ({ x: p.x, y: p.y, ang: (Math.PI * 2 * k) / 3 }));
-      }
-      const orbitDist = (p.eclipseTimer ?? 0) > 0 ? 78 : 112;
-      const orbitSpd = (p.eclipseTimer ?? 0) > 0 ? 3.2 : 1.05;
-      for (let k = 0; k < 3; k++) {
-        const node = p.prismNodes[k];
-        node.ang += dt * orbitSpd;
-        node.x = p.x + Math.cos(node.ang) * orbitDist;
-        node.y = p.y + Math.sin(node.ang) * orbitDist;
-      }
-      if ((p.eclipseTimer ?? 0) > 0) {
-        p.eclipseTimer = Math.max(0, (p.eclipseTimer ?? 0) - dt);
-        p.eclipseAngle = (p.eclipseAngle ?? 0) + dt * 2.8;
-        const beamLen = 285;
-        const beamDmg = Math.max(8, Math.round((16 + p.stats.elementalDmg * 1.4 + this.wave * 2) * (1 + p.stats.damagePct / 100) * GLOBAL_PLAYER_DMG_MULT));
-        const rainbow = ['#fde047', '#f472b6', '#38bdf8', '#4ade80'];
-        if (Math.random() < 0.45) {
-          for (let b = 0; b < 4; b++) {
-            const ba = p.eclipseAngle + (b * Math.PI) / 2;
-            const bx = p.x + Math.cos(ba) * beamLen;
-            const by = p.y + Math.sin(ba) * beamLen;
-            this.beams.push({ x1: p.x, y1: p.y, x2: bx, y2: by, color: rainbow[b], accent: '#ffffff', width: 8, life: 0.08, maxLife: 0.08 });
-            if (this.lobby.mode === 'vs') {
-              for (const opp of this.players) {
-                if (!opp.alive || opp.vsTeam === p.vsTeam) continue;
-                const ddx = opp.x - p.x; const ddy = opp.y - p.y;
-                const proj = ddx * Math.cos(ba) + ddy * Math.sin(ba);
-                if (proj > 0 && proj < beamLen && Math.abs(-ddx * Math.sin(ba) + ddy * Math.cos(ba)) <= opp.radius + 14) {
-                  this.damageOpponentPlayer(p, opp, beamDmg, p.x, p.y, 0);
-                }
-              }
-            } else {
-              for (const e of [...this.enemies]) {
-                const ddx = e.x - p.x; const ddy = e.y - p.y;
-                const proj = ddx * Math.cos(ba) + ddy * Math.sin(ba);
-                if (proj > 0 && proj < beamLen && Math.abs(-ddx * Math.sin(ba) + ddy * Math.cos(ba)) <= e.radius + 16) {
-                  this.damageEnemy(e, beamDmg, false, ba, 25, p.slot, 0, false);
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-    // Bone-DJ: Backup Skeleton Dancers orbit and fire neon skull bolts!
-    if (def.isBoneDj && (p.dancerCount ?? 0) > 0) {
-      if ((p.dancerOverdriveTimer ?? 0) > 0) p.dancerOverdriveTimer = Math.max(0, (p.dancerOverdriveTimer ?? 0) - dt);
-      p.dancerFireTimer = (p.dancerFireTimer ?? 0.6) - dt * ((p.dancerOverdriveTimer ?? 0) > 0 ? 2.1 : 1.0);
-      if (p.dancerFireTimer <= 0) {
-        p.dancerFireTimer = 0.85;
-        const count = p.dancerCount ?? 0;
-        for (let k = 0; k < count; k++) {
-          const ang = this.runTimeSec * 2.2 + (Math.PI * 2 * k) / count;
-          const sx = p.x + Math.cos(ang) * 58;
-          const sy = p.y + Math.sin(ang) * 58;
-          let tx: number | null = null; let ty: number | null = null; let best = 420 * 420;
-          if (this.lobby.mode === 'vs') {
-            for (const opp of this.players) {
-              if (!opp.alive || opp.vsTeam === p.vsTeam) continue;
-              const d2 = distSq(sx, sy, opp.x, opp.y);
-              if (d2 < best) { best = d2; tx = opp.x; ty = opp.y; }
-            }
-          } else {
-            for (const e of this.enemies) {
-              const d2 = distSq(sx, sy, e.x, e.y);
-              if (d2 < best) { best = d2; tx = e.x; ty = e.y; }
-            }
-          }
-          if (tx !== null && ty !== null) {
-            const shotAng = Math.atan2(ty - sy, tx - sx);
-            this.projectiles.push({
-              fromPlayer: true, ownerSlot: p.slot, x: sx, y: sy,
-              vx: Math.cos(shotAng) * 520, vy: Math.sin(shotAng) * 520,
-              radius: 7, damage: Math.max(8, Math.round((12 + this.wave * 2) * (1 + p.stats.damagePct / 100) * GLOBAL_PLAYER_DMG_MULT)),
-              life: 1.0, spin: 0.4, color: '#e879f9', accent: '#38bdf8', knockback: 50,
-              bounces: 0, pierce: 0, aoeRadius: 0, chillDuration: 0, crit: false, hitIds: new Set(), weaponId: 'vinyl_disc_launcher',
-            });
-          }
-        }
-      }
+    if ((p.witherTimer ?? 0) > 0) {
+      p.witherTimer = Math.max(0, (p.witherTimer ?? 0) - dt);
+      if (p.witherTimer <= 0) p.witherAmount = 0;
     }
   }
 
   private updateSignatureEffects(dt: number) {
-    // 1. Chrono-Chef Brass Oven Timer Domes
-    for (let i = this.ovenDomes.length - 1; i >= 0; i--) {
-      const dm = this.ovenDomes[i];
-      dm.timer -= dt;
-      dm.tickTimer -= dt;
-      const owner = this.players[dm.ownerSlot];
-      if (dm.tickTimer <= 0) {
-        dm.tickTimer = 0.35;
-        if (this.lobby.mode === 'vs' && owner) {
-          for (const opp of this.players) {
-            if (!opp.alive || opp.vsTeam === owner.vsTeam) continue;
-            if (Math.hypot(opp.x - dm.x, opp.y - dm.y) <= dm.radius + opp.radius) {
-              this.damageOpponentPlayer(owner, opp, Math.round(dm.dps * 0.4), dm.x, dm.y, 0);
-            }
-          }
-        } else {
-          for (const e of [...this.enemies]) {
-            if (Math.hypot(e.x - dm.x, e.y - dm.y) <= dm.radius + e.radius) {
-              e.chillTimer = Math.max(e.chillTimer, 0.5);
-              this.damageEnemy(e, Math.max(4, Math.round(dm.dps * 0.4)), false, 0, 0, dm.ownerSlot, 0.5, false);
-            }
-          }
-        }
-      }
-      if (dm.timer <= 0) {
-        soundEngine.playSignatureAbility('oven_ding');
-        this.spawnRing(dm.x, dm.y, dm.radius * 1.15, '#fde047');
-        this.spawnText(dm.x, dm.y - 24, 'DING! SOUFFLE!', '#fbbf24', 16);
-        for (const ally of this.players) {
-          if (!ally.alive) continue;
-          if (this.lobby.mode === 'vs' && owner && ally.vsTeam !== owner.vsTeam) continue;
-          if (Math.hypot(ally.x - dm.x, ally.y - dm.y) <= dm.radius + ally.radius + 16) {
-            this.healPlayer(ally, Math.max(6, Math.round(ally.stats.maxHp * 0.1)), true);
-          }
-        }
-        if (this.lobby.mode === 'vs' && owner) {
-          for (const opp of this.players) {
-            if (!opp.alive || opp.vsTeam === owner.vsTeam) continue;
-            if (Math.hypot(opp.x - dm.x, opp.y - dm.y) <= dm.radius + opp.radius) {
-              this.damageOpponentPlayer(owner, opp, Math.round(dm.dps * 2.2), dm.x, dm.y, 0);
-            }
-          }
-        } else {
-          for (const e of [...this.enemies]) {
-            if (Math.hypot(e.x - dm.x, e.y - dm.y) <= dm.radius + e.radius) {
-              this.damageEnemy(e, Math.round(dm.dps * 2.4), true, Math.atan2(e.y - dm.y, e.x - dm.x), 300, dm.ownerSlot, 0, false);
-            }
-          }
-        }
-        this.ovenDomes.splice(i, 1);
-      }
-    }
-    // 2. Tecton Racing Lava Fissures
-    for (let i = this.fissures.length - 1; i >= 0; i--) {
-      const f = this.fissures[i];
-      f.life -= dt;
-      f.tickTimer -= dt;
-      f.x += f.vx * dt;
-      f.y += f.vy * dt;
-      if (f.trail.length === 0 || Math.hypot(f.x - f.trail[f.trail.length - 1].x, f.y - f.trail[f.trail.length - 1].y) >= 18) {
-        f.trail.push({ x: f.x, y: f.y });
-      }
-      if (f.tickTimer <= 0) {
-        f.tickTimer = 0.14;
-        const owner = this.players[f.ownerSlot];
-        this.spawnRing(f.x, f.y, f.radius, '#f97316');
-        if (this.lobby.mode === 'vs' && owner) {
-          for (const opp of this.players) {
-            if (!opp.alive || opp.vsTeam === owner.vsTeam) continue;
-            if (Math.hypot(opp.x - f.x, opp.y - f.y) <= f.radius + opp.radius) {
-              this.damageOpponentPlayer(owner, opp, f.damage, f.x, f.y, 0);
-              this.applyBurnToPlayer(opp, 3.0, 9, owner.slot, 0);
-            }
-          }
-        } else {
-          for (const e of [...this.enemies]) {
-            if (Math.hypot(e.x - f.x, e.y - f.y) <= f.radius + e.radius) {
-              this.damageEnemy(e, f.damage, false, Math.atan2(e.y - f.y, e.x - f.x), 140, f.ownerSlot, 0, false);
-              this.applyBurnToEnemy(e, 3.0, 9, f.ownerSlot, 0);
-            }
-          }
-        }
-      }
-      if (f.life <= 0) this.fissures.splice(i, 1);
-    }
-    // 3. Conductor Vex 3-Pulse Drop the Beat Tempo Rings
+    // 1. Conductor Vex 3-Pulse Drop the Beat Tempo Rings
     for (let i = this.beatPulses.length - 1; i >= 0; i--) {
       const bp = this.beatPulses[i];
       bp.timer -= dt;
@@ -1652,10 +1421,26 @@ export class MelonCatEngine {
         if (bp.pulsesLeft <= 0) this.beatPulses.splice(i, 1);
       }
     }
-    // 4. Captain Barnacle Kraken Tentacle Bursts
-    for (let i = this.tentacleBursts.length - 1; i >= 0; i--) {
-      this.tentacleBursts[i].life -= dt;
-      if (this.tentacleBursts[i].life <= 0) this.tentacleBursts.splice(i, 1);
+    // 2. Green-smoke soul drain tethers (Skull of the Undead & Lord Sepulcher Grave Siphon)
+    for (let i = this.soulDrainTethers.length - 1; i >= 0; i--) {
+      const td = this.soulDrainTethers[i];
+      td.life -= dt;
+      if (td.targetEnemyId !== undefined) {
+        const te = this.enemies.find((e) => e.id === td.targetEnemyId);
+        if (te && te.hp > 0) {
+          td.fromX = te.x;
+          td.fromY = te.y;
+        }
+      } else if (td.targetPlayerSlot !== undefined) {
+        const tp = this.players[td.targetPlayerSlot];
+        if (tp && tp.alive) {
+          td.fromX = tp.x;
+          td.fromY = tp.y;
+        }
+      }
+      if (td.life <= 0) {
+        this.soulDrainTethers.splice(i, 1);
+      }
     }
   }
 
@@ -2236,6 +2021,9 @@ export class MelonCatEngine {
         dodgesCount: p.dodgesCount,
         gymMuscleStage: p.gymMuscleStage ?? 0,
         mechStage: p.mechStage ?? 1,
+        souls: p.souls ?? 0,
+        totalSoulsEarned: p.totalSoulsEarned ?? 0,
+        necroFamily: p.necroFamily ?? null,
       })),
     };
     this.save.savedRun = saved;
@@ -2303,6 +2091,9 @@ export class MelonCatEngine {
       p.dodgesCount = sp.dodgesCount;
       p.gymMuscleStage = sp.gymMuscleStage;
       p.mechStage = sp.mechStage;
+      p.souls = sp.souls ?? 0;
+      p.totalSoulsEarned = sp.totalSoulsEarned ?? 0;
+      p.necroFamily = sp.necroFamily ?? null;
       this.recalcPlayerStats(p);
       p.hp = clamp(sp.hp, 1, p.stats.maxHp);
       p.alive = true;
@@ -2687,6 +2478,7 @@ export class MelonCatEngine {
     this.waveTimeLeft = 75;
     this.vsRoundEndDelay = 0;
     this.enemies = [];
+    this.realmSummons = [];
     this.illusions = [];
     this.pools = [];
     this.beams = [];
@@ -2727,6 +2519,18 @@ export class MelonCatEngine {
       p.burnTimer = 0;
       p.burnIsDouble = false;
       p.burnTickAccum = 0;
+      if (CHARACTER_MAP[p.characterId].isNecromancer) {
+        const { skullSum, scytheSum, family } = this.getNecroWeaponTierSums(p);
+        const ironKeys = p.itemCounts['iron_gate_key'] ?? 0;
+        const skLv = this.getEffectiveNecroMasteryLv(skullSum);
+        const scLv = this.getEffectiveNecroMasteryLv(scytheSum);
+        const skCost = getNecroSummonCost('skull', skLv, ironKeys);
+        const scCost = getNecroSummonCost('scythe', scLv, ironKeys);
+        const targetCost =
+          family === 'skull' ? skCost : family === 'scythe' ? scCost : Math.max(skCost, scCost);
+        p.souls = targetCost * 6;
+        p.necroSummonCd = 0;
+      }
     }
     this.positionPlayersForWaveStart();
     this.deployWaveSummonsAndStructures();
@@ -2933,10 +2737,9 @@ export class MelonCatEngine {
     this.illusions = [];
     this.pools = [];
     this.beams = [];
-    this.ovenDomes = [];
-    this.fissures = [];
+    this.realmSummons = [];
     this.beatPulses = [];
-    this.tentacleBursts = [];
+    this.soulDrainTethers = [];
     this.delayedSlashes = [];
     this.delayedMortars = [];
     this.telegraphs = [];
@@ -2971,8 +2774,8 @@ export class MelonCatEngine {
         const bonus = rk === 'armor' ? 2 : 7;
         p.levelUpBonus[rk] = (p.levelUpBonus[rk] ?? 0) + bonus;
       }
-      // THE NEW MECH progressive wave evolutions (2x faster in 10-wave bonus modes)!
-      if (def.isNewMech) {
+      // THE NEW MECH progressive wave evolutions (2x faster in 10-wave bonus modes; keep Stage 4 locked in VS mode!)
+      if (def.isNewMech && this.lobby.mode !== 'vs') {
         const prevStage = p.mechStage ?? 1;
         const effMechWave = isBonusMode ? Math.min(20, 1 + Math.max(0, waveNum - 1) * 2) : waveNum;
         const nextStage: 1 | 2 | 3 | 4 =
@@ -3019,6 +2822,22 @@ export class MelonCatEngine {
       p.burnTimer = 0;
       p.burnIsDouble = false;
       p.burnTickAccum = 0;
+      p.cursedTimer = 0;
+      p.starMarkedTimer = 0;
+      p.slaggedTimer = 0;
+      p.sporedTimer = 0;
+      p.reactionCooldown = 0;
+      p.sporeTickAccum = 0;
+      p.soulBoundTimer = 0;
+      p.witherTimer = 0;
+      p.witherAmount = 0;
+      if (def.isNecromancer) {
+        const startBonus = 4 * (p.itemCounts['cracked_soul_jar'] ?? 0) + (waveNum === 1 ? 6 : 0);
+        if (startBonus > 0) {
+          p.souls = (p.souls ?? 0) + startBonus;
+          p.totalSoulsEarned = (p.totalSoulsEarned ?? 0) + startBonus;
+        }
+      }
     }
 
     this.positionPlayersForWaveStart();
@@ -3047,7 +2866,20 @@ export class MelonCatEngine {
 
   private openBetweenWaves(preserveExistingOffers = false) {
     this.phase = 'BETWEEN_WAVES';
-    soundEngine.setMusicMode('off');
+    const featuredTheme = this.players
+      .map((pl) => CHARACTER_MAP[pl.characterId]?.exclusiveShopTheme)
+      .find(Boolean);
+    soundEngine.setMusicMode(
+      featuredTheme === 'graveyard'
+        ? 'grave_shop'
+        : featuredTheme === 'starlight'
+          ? 'shop_starlight'
+          : featuredTheme === 'forge'
+            ? 'shop_forge'
+            : featuredTheme === 'fungal'
+              ? 'shop_fungal'
+              : 'off'
+    );
     for (const p of this.players) {
       if (!preserveExistingOffers) {
         p.levelUpRerollCost = this.getRerollCost(p, 3 + Math.floor(this.wave * 0.75));
@@ -3166,6 +2998,17 @@ export class MelonCatEngine {
       const wId = offer.refId as WeaponId;
       const wDef = WEAPON_MAP[wId];
       if (charDef.onlyMelee && wDef.kind !== 'melee') return;
+      if (charDef.isNecromancer) {
+        const fam: 'skull' | 'scythe' | null =
+          wId === 'skull_of_the_undead' ? 'skull' : wId === 'the_scythe' ? 'scythe' : null;
+        if (!fam) return;
+        const { family } = this.getNecroWeaponTierSums(p);
+        if (family && family !== fam) {
+          this.showToast(`Necromancer locked to ${family === 'skull' ? 'Skull of the Undead' : 'The Scythe'}!`);
+          return;
+        }
+        p.necroFamily = fam;
+      }
 
       const matchIdx = p.weapons.findIndex((w) => w.id === wId && w.tier === offer.tier && w.tier < 4);
       if (p.weapons.length >= charDef.maxWeapons) {
@@ -3294,6 +3137,9 @@ export class MelonCatEngine {
     if (idx === -1) return;
     soundEngine.unlock();
     const removed = p.weapons.splice(idx, 1)[0];
+    if (CHARACTER_MAP[p.characterId].isNecromancer && p.weapons.length === 0) {
+      p.necroFamily = null;
+    }
     const value = getWeaponSellValue(WEAPON_MAP[removed.id], removed.tier);
     p.seeds += value;
     this.recalcPlayerStats(p);
@@ -3435,23 +3281,32 @@ export class MelonCatEngine {
         (p.itemCounts['blueprint_core'] ?? 0) > 0
     );
 
+    const hasRealmShop = Boolean(def.exclusiveShopTheme);
+    const necroState = def.isNecromancer ? this.getNecroWeaponTierSums(p) : null;
     const allowedWeapons =
       def.maxWeapons === 0
         ? []
-        : def.isBrewster
-          ? WEAPONS.filter((w) => BREWSTER_POTION_IDS.includes(w.id) && !isBanned('weapon', w.id))
-          : def.isExclusiveShop
-            ? WEAPONS.filter((w) => w.exclusiveTo === def.id && !isBanned('weapon', w.id))
-            : WEAPONS.filter(
-                (w) =>
-                  (!w.exclusiveTo || w.exclusiveTo === def.id) &&
-                  (!def.onlyMelee || w.kind === 'melee') &&
-                  !isBanned('weapon', w.id)
-              );
+        : def.isNecromancer
+          ? WEAPONS.filter((w) => {
+              if (w.exclusiveTo !== 'necromancer' || isBanned('weapon', w.id)) return false;
+              if (necroState?.family === 'skull') return w.id === 'skull_of_the_undead';
+              if (necroState?.family === 'scythe') return w.id === 'the_scythe';
+              return w.id === 'skull_of_the_undead' || w.id === 'the_scythe';
+            })
+          : def.isBrewster
+            ? WEAPONS.filter((w) => BREWSTER_POTION_IDS.includes(w.id) && !isBanned('weapon', w.id))
+            : def.isExclusiveShop
+              ? WEAPONS.filter((w) => w.exclusiveTo === def.id && !isBanned('weapon', w.id))
+              : WEAPONS.filter(
+                  (w) =>
+                    (!w.exclusiveTo || w.exclusiveTo === def.id) &&
+                    (!def.onlyMelee || w.kind === 'melee') &&
+                    !isBanned('weapon', w.id)
+                );
 
-    const allowedStructures = STRUCTURES.filter((st) => !isBanned('structure', st.id));
+    const allowedStructures = hasRealmShop ? [] : STRUCTURES.filter((st) => !isBanned('structure', st.id));
 
-    const weaponProb = allowedWeapons.length > 0 ? 0.44 : 0;
+    const weaponProb = allowedWeapons.length > 0 ? (hasRealmShop ? 0.38 : 0.44) : 0;
     const structureProb =
       this.wave < 1 || allowedStructures.length === 0
         ? 0
@@ -3459,7 +3314,7 @@ export class MelonCatEngine {
           ? Math.min(0.36, 0.18 + engWeaponCount * 0.055 + ownedStructureCount * 0.035 + (hasEngSynergy ? 0.06 : 0))
           : Math.min(0.58, 0.24 + ownedStructureCount * 0.05 + (hasEngSynergy ? 0.1 : 0));
     const affinityChance =
-      p.weapons.length > 0 ? Math.min(0.7, 0.24 + p.weapons.length * 0.085) : 0;
+      p.weapons.length > 0 || hasRealmShop ? Math.min(0.75, (hasRealmShop ? 0.45 : 0.24) + p.weapons.length * 0.085) : 0;
 
     while (offers.length < 4) {
       const tier = this.rollShopTier(p.stats.luck);
@@ -3478,7 +3333,8 @@ export class MelonCatEngine {
               (acc, s) => acc + (classCounts.get(s) ?? 0),
               0
             );
-            const weight = exact * 3.0 + sharedClasses * 1.25;
+            const realmBoost = hasRealmShop && candidate.exclusiveTo === def.id ? 4.5 : 0;
+            const weight = exact * 3.0 + sharedClasses * 1.25 + realmBoost;
             if (weight > 0) {
               totalWeight += weight;
               weighted.push({ w: candidate, weight });
@@ -3508,6 +3364,19 @@ export class MelonCatEngine {
           Math.round(st.basePrice * inflation * discount * (def.itemPriceMult ?? 1) * charPriceMult)
         );
         offers.push({ uid: uid(), kind: 'structure', refId: st.id, tier: st.tier, price, locked: false, purchased: false });
+      } else if (hasRealmShop) {
+        // STRICT Four-Realm Shop: ONLY this character's 10 exclusive items!
+        const allRealmItems = [...REGULAR_ITEMS, ...TIER_4_SCALING_ITEMS].filter((it) => it.exclusiveTo === def.id);
+        const unbannedRealmItems = allRealmItems.filter((it) => !isBanned('item', it.id));
+        const basePool = unbannedRealmItems.length > 0 ? unbannedRealmItems : allRealmItems;
+        const tierMatches = basePool.filter((it) => it.tier === tier);
+        const itemPool = tierMatches.length > 0 ? tierMatches : basePool;
+        const item = itemPool[Math.floor(Math.random() * itemPool.length)];
+        const price = Math.max(
+          5,
+          Math.round(item.basePrice * inflation * (def.itemPriceMult ?? 1) * charPriceMult)
+        );
+        offers.push({ uid: uid(), kind: 'item', refId: item.id, tier: item.tier, price, locked: false, purchased: false });
       } else {
         // Respect exclusiveTo (e.g. Trickster's 3 Confusion items!) and player bans
         const allowedForTier = (tier === 4 ? TIER_4_SCALING_ITEMS : REGULAR_ITEMS.filter((it) => it.tier === tier)).filter(
@@ -3564,6 +3433,7 @@ export class MelonCatEngine {
         }
       }
       this.updateSummons(dt);
+      this.updateRealmSummons(dt);
       this.updateStructures(dt);
       this.updateLandmines(dt);
       this.updatePools(dt);
@@ -3606,6 +3476,7 @@ export class MelonCatEngine {
     }
 
     this.updateSummons(dt);
+    this.updateRealmSummons(dt);
     this.updateStructures(dt);
     this.updateLandmines(dt);
     this.updatePools(dt);
@@ -3790,6 +3661,22 @@ export class MelonCatEngine {
       }
       if (p.burnTimer <= 0) p.burnIsDouble = false;
     }
+    if ((p.cursedTimer ?? 0) > 0) p.cursedTimer = Math.max(0, (p.cursedTimer ?? 0) - dt);
+    if ((p.starMarkedTimer ?? 0) > 0) p.starMarkedTimer = Math.max(0, (p.starMarkedTimer ?? 0) - dt);
+    if ((p.slaggedTimer ?? 0) > 0) p.slaggedTimer = Math.max(0, (p.slaggedTimer ?? 0) - dt);
+    if ((p.reactionCooldown ?? 0) > 0) p.reactionCooldown = Math.max(0, (p.reactionCooldown ?? 0) - dt);
+    if ((p.sporedTimer ?? 0) > 0) {
+      p.sporedTimer = Math.max(0, (p.sporedTimer ?? 0) - dt);
+      p.sporeTickAccum = (p.sporeTickAccum ?? 0) + dt;
+      if (p.sporeTickAccum >= 1.1) {
+        p.sporeTickAccum -= 1.1;
+        if (this.lobby.mode === 'vs') {
+          p.hp = Math.max(1, p.hp - 3);
+          this.spawnText(p.x, p.y - 30, '-3 SPORE', '#2dd4bf', 10);
+          if (p.hp <= 1) p.alive = false;
+        }
+      }
+    }
 
     // 8 SIGNATURE EXPANSION: per-player live mechanics (Solaris Prisms, Bone-DJ dancers, Burrow, Tidal Surge, Crane Dash, Eclipse Lens)
     this.updateSignaturePlayerState(p, def, dt);
@@ -3936,11 +3823,21 @@ export class MelonCatEngine {
           this.spawnText(p.x, p.y - 30, 'LANDED!', '#ffe082', 12);
         }
       } else {
-        // W1+: Right Mechanical Arm — fast punch aiming directly at the nearest enemy!
-        if (this.enemies.length > 0) {
-          const nearestR = this.enemies.reduce((a, b) =>
-            distSq(p.x, p.y, a.x, a.y) < distSq(p.x, p.y, b.x, b.y) ? a : b
-          );
+        const isVsMode = this.lobby.mode === 'vs';
+        const vsRivals = isVsMode ? this.players.filter((o) => o.alive && o.vsTeam !== p.vsTeam) : [];
+        const pickNearestTarget = (): { x: number; y: number; radius: number } | null => {
+          if (isVsMode) {
+            if (vsRivals.length === 0) return null;
+            return vsRivals.reduce((a, b) => (distSq(p.x, p.y, a.x, a.y) < distSq(p.x, p.y, b.x, b.y) ? a : b));
+          }
+          if (this.enemies.length === 0) return null;
+          return this.enemies.reduce((a, b) => (distSq(p.x, p.y, a.x, a.y) < distSq(p.x, p.y, b.x, b.y) ? a : b));
+        };
+        const hasTargets = isVsMode ? vsRivals.length > 0 : this.enemies.length > 0;
+
+        // W1+: Right Mechanical Arm — fast punch aiming directly at nearest enemy OR VS rival!
+        const nearestR = pickNearestTarget();
+        if (nearestR) {
           p.mechRightArmAngle = Math.atan2(nearestR.y - p.y, nearestR.x - p.x);
           p.facing = Math.cos(p.mechRightArmAngle) >= 0 ? 1 : -1;
         } else {
@@ -3975,32 +3872,47 @@ export class MelonCatEngine {
             isMechPunch: true,
             swingDir: Math.random() < 0.5 ? 1 : -1,
           });
-          for (const e of this.enemies) {
-            const dx = e.x - p.x;
-            const dy = e.y - p.y;
-            const d = Math.hypot(dx, dy);
-            if (d <= reach + e.radius) {
-              const ang = Math.atan2(dy, dx);
-              let diff = ang - punchAng;
-              while (diff > Math.PI) diff -= Math.PI * 2;
-              while (diff < -Math.PI) diff += Math.PI * 2;
-              if (Math.abs(diff) <= 0.68 || d < 50) {
-                const isCrit = Math.random() * 100 < p.stats.critChance;
-                this.damageEnemy(e, isCrit ? Math.round(punchDmg * 1.75) : punchDmg, isCrit, punchAng, 220, p.slot, 0, true);
+          if (isVsMode) {
+            for (const opp of vsRivals) {
+              const dx = opp.x - p.x;
+              const dy = opp.y - p.y;
+              const d = Math.hypot(dx, dy);
+              if (d <= reach + opp.radius) {
+                const ang = Math.atan2(dy, dx);
+                let diff = ang - punchAng;
+                while (diff > Math.PI) diff -= Math.PI * 2;
+                while (diff < -Math.PI) diff += Math.PI * 2;
+                if (Math.abs(diff) <= 0.72 || d < 54) {
+                  const isCrit = Math.random() * 100 < p.stats.critChance;
+                  this.damageOpponentPlayer(p, opp, isCrit ? Math.round(punchDmg * 1.5) : punchDmg, p.x, p.y, 0);
+                }
+              }
+            }
+          } else {
+            for (const e of this.enemies) {
+              const dx = e.x - p.x;
+              const dy = e.y - p.y;
+              const d = Math.hypot(dx, dy);
+              if (d <= reach + e.radius) {
+                const ang = Math.atan2(dy, dx);
+                let diff = ang - punchAng;
+                while (diff > Math.PI) diff -= Math.PI * 2;
+                while (diff < -Math.PI) diff += Math.PI * 2;
+                if (Math.abs(diff) <= 0.68 || d < 50) {
+                  const isCrit = Math.random() * 100 < p.stats.critChance;
+                  this.damageEnemy(e, isCrit ? Math.round(punchDmg * 1.75) : punchDmg, isCrit, punchAng, 220, p.slot, 0, true);
+                }
               }
             }
           }
         }
 
         // W5+: Left Mechanical Arm — ranged auto-cannon firing projectiles!
-        if (stage >= 2 && this.enemies.length > 0) {
+        if (stage >= 2 && nearestR) {
           p.mechLeftGunTimer = (p.mechLeftGunTimer ?? 0) - dt;
           if (p.mechLeftGunTimer <= 0) {
             p.mechLeftGunTimer = Math.max(0.24, 0.56 / atkScale);
-            const nearest = this.enemies.reduce((a, b) =>
-              distSq(p.x, p.y, a.x, a.y) < distSq(p.x, p.y, b.x, b.y) ? a : b
-            );
-            const ang = Math.atan2(nearest.y - p.y, nearest.x - p.x);
+            const ang = Math.atan2(nearestR.y - p.y, nearestR.x - p.x);
             const shotDmg = Math.max(
               10,
               Math.round(
@@ -4034,26 +3946,38 @@ export class MelonCatEngine {
         }
 
         // NEW TECH GADGET #1 (Stage 2+): Twin Shoulder Laser Turrets!
-        if (stage >= 2 && this.enemies.length > 0) {
+        if (stage >= 2 && hasTargets) {
           p.mechShoulderTimer = (p.mechShoulderTimer ?? 0) - dt;
           if (p.mechShoulderTimer <= 0) {
             p.mechShoulderTimer = Math.max(0.75, 1.55 / atkScale);
-            const sorted = [...this.enemies]
-              .sort((a, b) => distSq(p.x, p.y, a.x, a.y) - distSq(p.x, p.y, b.x, b.y))
-              .slice(0, 2);
             const sDmg = Math.max(10, Math.round((20 + p.stats.elementalDmg * 1.3 + stage * 5) * (1 + p.stats.damagePct / 100) * GLOBAL_PLAYER_DMG_MULT));
-            sorted.forEach((t, idx) => {
-              const sx = p.x + (idx === 0 ? -18 : 18);
-              const sy = p.y - 24;
-              this.beams.push({ x1: sx, y1: sy, x2: t.x, y2: t.y, color: '#38bdf8', accent: '#ffffff', width: 5, life: 0.16, maxLife: 0.16 });
-              this.damageEnemy(t, sDmg, false, Math.atan2(t.y - sy, t.x - sx), 85, p.slot, 0, true);
-            });
+            if (isVsMode) {
+              const sortedOpp = [...vsRivals]
+                .sort((a, b) => distSq(p.x, p.y, a.x, a.y) - distSq(p.x, p.y, b.x, b.y))
+                .slice(0, 2);
+              sortedOpp.forEach((opp, idx) => {
+                const sx = p.x + (idx === 0 ? -18 : 18);
+                const sy = p.y - 24;
+                this.beams.push({ x1: sx, y1: sy, x2: opp.x, y2: opp.y, color: '#38bdf8', accent: '#ffffff', width: 5, life: 0.16, maxLife: 0.16 });
+                this.damageOpponentPlayer(p, opp, sDmg, sx, sy, 0);
+              });
+            } else {
+              const sorted = [...this.enemies]
+                .sort((a, b) => distSq(p.x, p.y, a.x, a.y) - distSq(p.x, p.y, b.x, b.y))
+                .slice(0, 2);
+              sorted.forEach((t, idx) => {
+                const sx = p.x + (idx === 0 ? -18 : 18);
+                const sy = p.y - 24;
+                this.beams.push({ x1: sx, y1: sy, x2: t.x, y2: t.y, color: '#38bdf8', accent: '#ffffff', width: 5, life: 0.16, maxLife: 0.16 });
+                this.damageEnemy(t, sDmg, false, Math.atan2(t.y - sy, t.x - sx), 85, p.slot, 0, true);
+              });
+            }
             soundEngine.playZap();
           }
         }
 
         // NEW TECH GADGET #2 (Stage 3+): EMP Shockwave Pulse Ring!
-        if (stage >= 3 && this.enemies.length > 0) {
+        if (stage >= 3 && hasTargets) {
           p.mechEmpTimer = (p.mechEmpTimer ?? 0) - dt;
           if (p.mechEmpTimer <= 0) {
             p.mechEmpTimer = 3.2;
@@ -4061,16 +3985,24 @@ export class MelonCatEngine {
             const empDmg = Math.max(14, Math.round((26 + p.stats.elementalDmg * 1.6 + stage * 6) * (1 + p.stats.damagePct / 100) * GLOBAL_PLAYER_DMG_MULT));
             this.spawnRing(p.x, p.y, empRad, '#38bdf8');
             soundEngine.playZap();
-            for (const e of this.enemies) {
-              if (Math.hypot(e.x - p.x, e.y - p.y) <= empRad + e.radius) {
-                this.damageEnemy(e, empDmg, false, Math.atan2(e.y - p.y, e.x - p.x), 210, p.slot, 1.8, true);
+            if (isVsMode) {
+              for (const opp of vsRivals) {
+                if (Math.hypot(opp.x - p.x, opp.y - p.y) <= empRad + opp.radius) {
+                  this.damageOpponentPlayer(p, opp, empDmg, p.x, p.y, 0);
+                }
+              }
+            } else {
+              for (const e of this.enemies) {
+                if (Math.hypot(e.x - p.x, e.y - p.y) <= empRad + e.radius) {
+                  this.damageEnemy(e, empDmg, false, Math.atan2(e.y - p.y, e.x - p.x), 210, p.slot, 1.8, true);
+                }
               }
             }
           }
         }
 
         // NEW TECH GADGET #3 (Stage 4 / VS Start): Twin Homing Mini-Rocket Pods!
-        if (stage >= 4 && this.enemies.length > 0) {
+        if (stage >= 4 && hasTargets) {
           p.mechRocketTimer = (p.mechRocketTimer ?? 0) - dt;
           if (p.mechRocketTimer <= 0) {
             p.mechRocketTimer = 2.0;
@@ -4480,14 +4412,11 @@ export class MelonCatEngine {
       if (w.swingProgress > 0) {
         const isHeavySwing =
           def.id === 'watermelon_hammer' ||
-          def.id === 'seismic_fault_hammer' ||
-          def.id === 'anchor_flail' ||
+          def.id === 'the_scythe' ||
           def.id === 'void_scythe';
         const isFastSwing =
           def.id === 'metronome_rapier' ||
-          def.id === 'eclipse_dagger' ||
-          def.id === 'folded_katana' ||
-          def.id === 'magma_bore_drill';
+          def.id === 'eclipse_dagger';
         const decayRate = isHeavySwing ? 3.1 : isFastSwing ? 4.4 : 3.7;
         w.swingProgress = Math.max(0, w.swingProgress - dt * decayRate);
       }
@@ -4646,6 +4575,18 @@ export class MelonCatEngine {
     const baseDmg = isCrit ? Math.round(eff.dmg * critMult) : eff.dmg;
     const knockback = Math.round(def.knockback * (1 + p.stats.knockbackPct / 100));
     const angle = Math.atan2(target.y - wy, target.x - wx);
+
+    // NECROMANCER & REALM EXPANSION: exclusive ranged/drain weapons
+    if (
+      def.id === 'skull_of_the_undead' ||
+      def.id === 'quill_of_comets' ||
+      def.id === 'astral_orrery' ||
+      def.id === 'anvil_rail_bellows' ||
+      def.id === 'spore_mortar'
+    ) {
+      this.fireRealmWeapon(p, w, def, wx, wy, target, angle, baseDmg, isCrit, knockback, eff);
+      return;
+    }
 
     // CAN OF GASOLINE (Fuel Technician): Alternates detailed animated Pour -> Melee Gas-Can Smack!
     if (def.isFuelPour) {
@@ -4922,10 +4863,10 @@ export class MelonCatEngine {
       soundEngine.playMelee();
       const meleeRange = def.range * p.bodyScale;
       const slashDur =
-        def.id === 'watermelon_hammer' || def.id === 'seismic_fault_hammer' || def.id === 'anchor_flail'
+        def.id === 'watermelon_hammer' || def.id === 'forge_hammer'
           ? 0.34
-          : def.id === 'void_scythe' || def.id === 'kabuto_fan' || def.id === 'thorny_vine' || def.id === 'piston_crusher' || def.id === 'mic_stand_scythe'
-          ? 0.3
+          : def.id === 'the_scythe' || def.id === 'void_scythe' || def.id === 'thorny_vine' || def.id === 'piston_crusher' || def.id === 'mycelium_whip'
+          ? 0.32
           : 0.25;
       this.slashes.push({
         x: wx,
@@ -4964,22 +4905,6 @@ export class MelonCatEngine {
           }
         }
       }
-      // Kabuto Fan: deflects nearby enemy bullets!
-      if (def.id === 'kabuto_fan') {
-        soundEngine.playSignatureAbility('paper');
-        for (const pr of this.projectiles) {
-          if (!pr.fromPlayer && Math.hypot(pr.x - wx, pr.y - wy) <= meleeRange + 36) {
-            pr.fromPlayer = true;
-            pr.ownerSlot = p.slot;
-            pr.vx = -pr.vx * 1.25;
-            pr.vy = -pr.vy * 1.25;
-            pr.color = '#fb7185';
-            pr.accent = '#fef08a';
-            pr.damage = Math.max(12, Math.round(baseDmg * 0.85));
-            this.spawnRing(pr.x, pr.y, 18, '#fda4af');
-          }
-        }
-      }
       // Metronome Rapier: every 4th beat fires a golden crescendo wave & boosts ally speed!
       if (def.id === 'metronome_rapier' && w.shotCounter % 4 === 0) {
         soundEngine.playSignatureAbility('symphony');
@@ -4995,26 +4920,6 @@ export class MelonCatEngine {
           if (ally.alive && (this.lobby.mode !== 'vs' || ally.vsTeam === p.vsTeam) && Math.hypot(ally.x - p.x, ally.y - p.y) <= 180) {
             ally.dashSurgeTimer = Math.max(ally.dashSurgeTimer, 1.8);
           }
-        }
-      }
-      // Seismic Fault Hammer: shoots 3 jagged splitting lava fissures across the floor!
-      if (def.id === 'seismic_fault_hammer') {
-        soundEngine.playSignatureAbility('erupt');
-        for (const spreadA of [-0.32, 0, 0.32]) {
-          const fa = angle + spreadA;
-          this.fissures.push({
-            ownerSlot: p.slot,
-            x: wx + Math.cos(fa) * 30,
-            y: wy + Math.sin(fa) * 30,
-            vx: Math.cos(fa) * 290,
-            vy: Math.sin(fa) * 290,
-            life: 1.05,
-            maxLife: 1.05,
-            radius: 26,
-            damage: Math.max(10, Math.round(baseDmg * 0.72)),
-            trail: [{ x: wx, y: wy }],
-            tickTimer: 0.08,
-          });
         }
       }
       if (eff.shockwaveRadius > 0) {
@@ -5058,11 +4963,10 @@ export class MelonCatEngine {
       return;
     }
 
-    // Lobbed mortars & signature lobbed weapons (Seed Mortar, Magma Ring, Pipe Organ, Baguette Mortar, Broadside Cannon, Kraken Bell)
-    if (def.id === 'seed_mortar' || def.id === 'magma_ring' || def.id === 'grand_pipe_organ' || def.id === 'baguette_mortar' || def.id === 'broadside_cannon' || def.id === 'kraken_bell') {
+    // Lobbed mortars & signature lobbed weapons (Seed Mortar, Magma Ring, Pipe Organ)
+    if (def.id === 'seed_mortar' || def.id === 'magma_ring' || def.id === 'grand_pipe_organ') {
       w.recoil = 8;
       if (def.id === 'grand_pipe_organ') soundEngine.playSignatureAbility('symphony');
-      else if (def.id === 'broadside_cannon') soundEngine.playSignatureAbility('cannon');
       else soundEngine.playShoot(true);
       this.projectiles.push({
         fromPlayer: true,
@@ -5558,9 +5462,21 @@ export class MelonCatEngine {
         this.screenShake = Math.max(this.screenShake, m.fromPlayer ? 5 : 6.5);
         soundEngine.playShoot(true);
         if (m.fromPlayer) {
-          for (const e of this.enemies) {
-            if (Math.hypot(e.x - m.x, e.y - m.y) <= m.radius + e.radius) {
-              this.damageEnemy(e, m.damage, false, Math.atan2(e.y - m.y, e.x - m.x), 180, m.ownerSlot === -1 ? 0 : m.ownerSlot, 0, true);
+          if (this.lobby.mode === 'vs' && m.ownerSlot !== -1) {
+            const owner = this.players[m.ownerSlot];
+            if (owner) {
+              for (const opp of this.players) {
+                if (!opp.alive || opp.vsTeam === owner.vsTeam) continue;
+                if (Math.hypot(opp.x - m.x, opp.y - m.y) <= m.radius + opp.radius) {
+                  this.damageOpponentPlayer(owner, opp, m.damage, m.x, m.y, 0);
+                }
+              }
+            }
+          } else {
+            for (const e of this.enemies) {
+              if (Math.hypot(e.x - m.x, e.y - m.y) <= m.radius + e.radius) {
+                this.damageEnemy(e, m.damage, false, Math.atan2(e.y - m.y, e.x - m.x), 180, m.ownerSlot === -1 ? 0 : m.ownerSlot, 0, true);
+              }
             }
           }
         } else {
@@ -5681,6 +5597,21 @@ export class MelonCatEngine {
       if (r < 0.6) return 'protein_slime';
       if (r < 0.78) return 'yoga_ball_bouncer';
       return 'dumbbell_brute';
+    }
+    // THE GRAVEYARD: haunted spectral & crypt wave mix!
+    if (this.lobby.mode === 'graveyard') {
+      if (w <= 2) return r < 0.5 ? 'shadow_stalker' : r < 0.8 ? 'arc_wisp' : 'splitter_pod';
+      if (w <= 5) {
+        if (r < 0.28) return 'shadow_stalker';
+        if (r < 0.54) return 'arc_wisp';
+        if (r < 0.76) return 'charger';
+        return 'splitter_pod';
+      }
+      if (r < 0.22) return 'shadow_stalker';
+      if (r < 0.42) return 'arc_wisp';
+      if (r < 0.62) return 'void_sovereign';
+      if (r < 0.82) return 'charger';
+      return 'sniper_firefly';
     }
     // Danger-exclusive enemies appear right from Wave 2+ at that Danger tier!
     if (this.danger >= 5 && w >= 4 && r < 0.14) return 'void_sovereign';
@@ -5915,6 +5846,8 @@ export class MelonCatEngine {
       archId = 'prism_sovereign';
     } else if (this.lobby.mode === 'junkyard') {
       archId = 'old_mech';
+    } else if (this.lobby.mode === 'graveyard') {
+      archId = 'lord_sepulcher';
     } else {
       archId = (['melon_monarch', 'bramble_king', 'cinder_sovereign', 'storm_conductor', 'eclipse_warden', 'abyssal_apex'] as BossArchetypeId[])[this.danger] ?? 'melon_monarch';
     }
@@ -6124,7 +6057,51 @@ export class MelonCatEngine {
           slimeSlow = Math.min(slimeSlow, 1 - pl.slowPct);
         }
       }
-      const slowMult = (e.chillTimer > 0 ? 0.56 : 1) * slimeSlow;
+      // Realm & Necromancer status timers & Spores / Wither tick effects
+      if ((e.cursedTimer ?? 0) > 0) e.cursedTimer = Math.max(0, (e.cursedTimer ?? 0) - dt);
+      if ((e.starMarkedTimer ?? 0) > 0) e.starMarkedTimer = Math.max(0, (e.starMarkedTimer ?? 0) - dt);
+      if ((e.slaggedTimer ?? 0) > 0) e.slaggedTimer = Math.max(0, (e.slaggedTimer ?? 0) - dt);
+      if ((e.soulBoundTimer ?? 0) > 0) e.soulBoundTimer = Math.max(0, (e.soulBoundTimer ?? 0) - dt);
+      if ((e.witherTimer ?? 0) > 0) {
+        e.witherTimer = Math.max(0, (e.witherTimer ?? 0) - dt);
+        e.witherAmount = clamp((e.witherAmount ?? 0) + dt * 0.14, 0, 1);
+        if (Math.random() < 0.38) {
+          this.particles.push({
+            x: e.x + randRange(-e.radius * 0.65, e.radius * 0.65),
+            y: e.y + randRange(-e.radius * 0.35, e.radius * 0.45),
+            vx: randRange(-14, 14),
+            vy: randRange(-48, -22),
+            size: randRange(3, 6.2),
+            shape: 'circle',
+            life: 0.48,
+            maxLife: 0.48,
+            color: Math.random() < 0.55 ? '#3ee89b' : '#14532d',
+          });
+        }
+        if (e.witherTimer <= 0) e.witherAmount = Math.max(0, (e.witherAmount ?? 0) - 0.5);
+      } else if ((e.witherAmount ?? 0) > 0) {
+        e.witherAmount = Math.max(0, (e.witherAmount ?? 0) - dt * 0.6);
+      }
+      if ((e.reactionCooldown ?? 0) > 0) e.reactionCooldown = Math.max(0, (e.reactionCooldown ?? 0) - dt);
+      if ((e.sporedTimer ?? 0) > 0) {
+        e.sporedTimer = Math.max(0, (e.sporedTimer ?? 0) - dt);
+        e.sporeTickAccum = (e.sporeTickAccum ?? 0) + dt;
+        if (e.sporeTickAccum >= 1.15) {
+          e.sporeTickAccum -= 1.15;
+          const spOwner = e.sporedOwnerSlot !== undefined && e.sporedOwnerSlot !== -1 ? this.players[e.sporedOwnerSlot] : null;
+          const spDmg = Math.max(2, Math.round(3 + this.wave * 0.9 + (spOwner?.stats.mycelium ?? 0) * 0.35));
+          e.hp -= spDmg;
+          this.spawnText(e.x, e.y - e.radius - 6, `${spDmg}`, '#5eead4', 10);
+          if (e.hp <= 0) {
+            this.killEnemy(e, e.sporedOwnerSlot === -1 || e.sporedOwnerSlot === undefined ? 0 : e.sporedOwnerSlot, false);
+            this.enemies.splice(i, 1);
+            continue;
+          }
+        }
+      }
+
+      const sporeSlow = (e.sporedTimer ?? 0) > 0 ? 0.78 : 1;
+      const slowMult = (e.chillTimer > 0 ? 0.56 : 1) * slimeSlow * sporeSlow;
       e.wobble += dt * (e.kind === 'wasp' ? 14 : 7.5) * slowMult;
       e.jumpPhase += dt * 5.2 * slowMult;
 
@@ -6539,13 +6516,112 @@ export class MelonCatEngine {
             ? 'old_mech'
             : this.lobby.mode === 'gym'
               ? 'big_al'
-              : (['melon_monarch', 'bramble_king', 'cinder_sovereign', 'storm_conductor', 'eclipse_warden', 'abyssal_apex'][this.danger] as BossArchetypeId) ?? 'melon_monarch');
+              : this.lobby.mode === 'graveyard'
+                ? 'lord_sepulcher'
+                : (['melon_monarch', 'bramble_king', 'cinder_sovereign', 'storm_conductor', 'eclipse_warden', 'abyssal_apex'][this.danger] as BossArchetypeId) ?? 'melon_monarch');
 
     if (archId !== 'chrono_rind') {
       e.attackCooldown -= dt;
       if (e.attackCooldown > 0) return;
     } else {
       e.attackCooldown -= dt;
+    }
+
+    // THE GRAVEYARD BONUS BOSS: LORD SEPULCHER (5 Signature Necromancer Moves!)
+    if (archId === 'lord_sepulcher') {
+      const move = e.bossMoveIdx % 5;
+      e.bossMoveIdx += 1;
+      const dmg = Math.max(10, Math.round(e.damage * (curPhase === 3 ? 1.25 : 1)));
+      if (move === 0) {
+        // 1. Rising Headstones: erupts stone mortar circles beneath players
+        e.bossAttackLabel = 'Rising Headstones';
+        this.spawnText(e.x, e.y - e.radius - 20, 'RISING HEADSTONES', '#9cf6d9', 14);
+        soundEngine.playSignatureAbility('grave_bell');
+        const count = curPhase >= 2 ? 5 : 3;
+        for (let k = 0; k < count; k++) {
+          const jitter = k === 0 ? 0 : randRange(65, 195);
+          const ja = Math.random() * Math.PI * 2;
+          const pos = this.clampToArena(target.x + Math.cos(ja) * jitter, target.y + Math.sin(ja) * jitter, 54);
+          this.delayedMortars.push({
+            fromPlayer: false,
+            ownerSlot: -1,
+            x: pos.x,
+            y: pos.y,
+            radius: curPhase === 3 ? 88 : 74,
+            damage: dmg,
+            timer: 0.95 + k * 0.14,
+            duration: 0.95 + k * 0.14,
+            color: '#3ee89b',
+          });
+        }
+        e.attackCooldown = 2.7 * phaseCdMult;
+      } else if (move === 1) {
+        // 2. Soul-Lantern Sweep: twin spectral fan volleys
+        e.bossAttackLabel = 'Soul-Lantern Sweep';
+        this.spawnText(e.x, e.y - e.radius - 20, 'SOUL-LANTERN SWEEP', '#3ee89b', 14);
+        const rays = curPhase === 3 ? 12 : curPhase === 2 ? 10 : 8;
+        for (let k = 0; k < rays; k++) {
+          const a = toPlayerAngle + ((k - (rays - 1) / 2) * 0.2);
+          this.spawnEnemyProjectile(e.x, e.y, a, 290 + curPhase * 28, dmg, '#3ee89b', 9);
+        }
+        soundEngine.playShoot(true);
+        e.attackCooldown = 2.3 * phaseCdMult;
+      } else if (move === 2) {
+        // 3. Bell of Awakening: tolls loudly and raises skeletal acolytes
+        e.bossAttackLabel = 'Bell of Awakening';
+        this.spawnText(e.x, e.y - e.radius - 20, 'BELL OF AWAKENING', '#c9c2b2', 14);
+        this.spawnRing(e.x, e.y, 190, '#3ee89b');
+        soundEngine.playSignatureAbility('grave_bell');
+        const acolytes = this.enemies.filter((ot) => ot.kind !== 'boss').length;
+        if (acolytes < 8) {
+          const spawns = curPhase === 3 ? 4 : 3;
+          for (let k = 0; k < spawns; k++) {
+            const sa = (Math.PI * 2 * k) / spawns + this.runTimeSec;
+            const pos = this.clampToArena(e.x + Math.cos(sa) * 95, e.y + Math.sin(sa) * 95, 24);
+            this.telegraphs.push({ x: pos.x, y: pos.y, kind: k % 2 === 0 ? 'shadow_stalker' : 'arc_wisp', timer: 0.7, duration: 0.7 });
+          }
+        }
+        e.attackCooldown = 3.0 * phaseCdMult;
+      } else if (move === 3) {
+        // 4. Reaper's Dash: fast phantom lunge leaving spectral orb trail
+        e.bossAttackLabel = "Reaper's Dash";
+        this.spawnText(e.x, e.y - e.radius - 20, "REAPER'S DASH", '#9cf6d9', 14);
+        e.chargeDirX = Math.cos(toPlayerAngle);
+        e.chargeDirY = Math.sin(toPlayerAngle);
+        e.vx = e.chargeDirX * (560 + curPhase * 70);
+        e.vy = e.chargeDirY * (560 + curPhase * 70);
+        e.charging = true;
+        e.stateTimer = 0.55;
+        this.spawnRing(e.x, e.y, 92, '#3ee89b');
+        soundEngine.playDash();
+        e.attackCooldown = 2.5 * phaseCdMult;
+      } else {
+        // 5. Grave Siphon: green-smoke tether siphoning life toward Lord Sepulcher
+        e.bossAttackLabel = 'Grave Siphon';
+        this.spawnText(e.x, e.y - e.radius - 20, 'GRAVE SIPHON', '#3ee89b', 15);
+        soundEngine.playSignatureAbility('soul_drain');
+        const siphonDist = 360;
+        for (const pl of this.players) {
+          if (!pl.alive) continue;
+          if (Math.hypot(pl.x - e.x, pl.y - e.y) <= siphonDist) {
+            this.soulDrainTethers.push({
+              fromX: pl.x, fromY: pl.y, toX: e.x, toY: e.y,
+              targetPlayerSlot: pl.slot,
+              life: 0.95, maxLife: 0.95, color: '#3ee89b', isBoss: true, seed: Math.random() * 100,
+            });
+            pl.witherTimer = Math.max(pl.witherTimer ?? 0, 1.4);
+            pl.witherAmount = Math.min(1, (pl.witherAmount ?? 0) + 0.35);
+            this.damagePlayer(pl, Math.max(6, Math.round(dmg * 0.72)), e.x, e.y, e);
+            e.hp = Math.min(e.maxHp, e.hp + Math.round(e.maxHp * 0.015));
+          }
+        }
+        for (let k = 0; k < (curPhase === 3 ? 12 : 8); k++) {
+          const a = (Math.PI * 2 * k) / (curPhase === 3 ? 12 : 8) + this.runTimeSec;
+          this.spawnEnemyProjectile(e.x, e.y, a, 240, dmg, '#9cf6d9', 8);
+        }
+        e.attackCooldown = 2.8 * phaseCdMult;
+      }
+      return;
     }
 
     // BRAND-NEW BOSS RUSH W11 FINALE: CHRONO-RIND SOVEREIGN (3-Phase Gimmick!)
@@ -7537,16 +7613,6 @@ export class MelonCatEngine {
                 this.healPlayer(ally, Math.max(2, Math.round(ally.stats.maxHp * 0.03)), true);
               }
             }
-          } else if (pr.weaponId === 'kraken_bell') {
-            this.tentacleBursts.push({ ownerSlot: pr.ownerSlot === -1 ? 0 : pr.ownerSlot, x: pr.targetX, y: pr.targetY, radius: pr.aoeRadius, life: 1.0, maxLife: 1.0, seed: Math.random() * 10 });
-            for (const e of [...this.enemies]) {
-              if (Math.hypot(e.x - pr.targetX, e.y - pr.targetY) <= pr.aoeRadius + e.radius) {
-                e.chillTimer = Math.max(e.chillTimer, 2.2);
-              }
-            }
-          } else if (pr.weaponId === 'broadside_cannon') {
-            soundEngine.playSignatureAbility('cannon');
-            this.screenShake = Math.max(this.screenShake, 5);
           }
           this.projectiles.splice(i, 1);
         }
@@ -7683,38 +7749,6 @@ export class MelonCatEngine {
       }
 
       if (pr.fromPlayer) {
-        // SOLARIS PRISM: projectiles passing through any of her 3 floating Prism Satellites REFRACT into twin rainbow beams!
-        if (!pr.refracted && pr.ownerSlot >= 0) {
-          const prOwner = this.players[pr.ownerSlot];
-          if (prOwner?.prismNodes) {
-            for (const node of prOwner.prismNodes) {
-              if (distSq(pr.x, pr.y, node.x, node.y) <= 28 * 28) {
-                pr.refracted = true;
-                soundEngine.playSignatureAbility('refract');
-                this.spawnRing(node.x, node.y, 26, '#fde047');
-                const baseAng = Math.atan2(pr.vy, pr.vx);
-                const spd = Math.hypot(pr.vx, pr.vy) * 1.15;
-                for (const offsetA of [-0.28, 0.28]) {
-                  this.projectiles.push({
-                    ...pr,
-                    x: node.x,
-                    y: node.y,
-                    vx: Math.cos(baseAng + offsetA) * spd,
-                    vy: Math.sin(baseAng + offsetA) * spd,
-                    damage: Math.round(pr.damage * 0.72),
-                    life: Math.max(0.55, pr.life),
-                    color: offsetA < 0 ? '#f472b6' : '#38bdf8',
-                    accent: '#fde047',
-                    hitIds: new Set(),
-                    hitPlayerSlots: new Set(),
-                    refracted: true,
-                  });
-                }
-                break;
-              }
-            }
-          }
-        }
         let destroyed = false;
         if (this.lobby.mode === 'vs' && pr.ownerSlot !== -1) {
           const owner = this.players[pr.ownerSlot];
@@ -7730,6 +7764,7 @@ export class MelonCatEngine {
                 } else {
                   if (pr.damage > 0) this.damageOpponentPlayer(owner, opp, pr.damage, pr.x, pr.y, owner.stats.confusion);
                   if (pr.burnDuration && pr.burnDps) this.applyBurnToPlayer(opp, pr.burnDuration, pr.burnDps, owner.slot, 0);
+                  this.applyRealmProjectileStatusVs(pr, opp, owner);
                 }
                 if (pr.aoeRadius > 0) this.spawnRing(pr.x, pr.y, pr.aoeRadius, pr.accent);
                 // Frost Vial Support: shatter grants nearby allies a Cryo Barrier shield!
@@ -7753,10 +7788,6 @@ export class MelonCatEngine {
                       ally.shieldHp = Math.min(Math.round(ally.stats.maxHp * 0.25), ally.shieldHp + sAmt);
                     }
                   }
-                } else if (pr.weaponId === 'paper_crane_swarm') {
-                  this.healPlayer(owner, Math.max(1, Math.round(owner.stats.maxHp * 0.01)), false);
-                } else if (pr.weaponId === 'vinyl_disc_launcher') {
-                  this.addBoneDjHype(owner, 9);
                 }
                 if (pr.pierce > 0) pr.pierce -= 1;
                 else if (pr.bounces > 0) {
@@ -7817,6 +7848,7 @@ export class MelonCatEngine {
               if (pr.burnDuration && pr.burnDps) {
                 this.applyBurnToEnemy(e, pr.burnDuration, pr.burnDps, pr.ownerSlot, 0);
               }
+              this.applyRealmProjectileStatusEnemy(pr, e);
             }
             if (pr.chainArcs && pr.chainArcs > 0 && pr.ownerSlot !== -1) {
               this.fireChainLightning(e.x, e.y, e, Math.round(pr.damage * 0.55), pr.chainArcs, pr.ownerSlot, '#c385ff', '#73e2ff');
@@ -7861,12 +7893,6 @@ export class MelonCatEngine {
                   }
                 }
               }
-            } else if (pr.weaponId === 'paper_crane_swarm' && pr.ownerSlot >= 0) {
-              const owner = this.players[pr.ownerSlot];
-              if (owner) this.healPlayer(owner, Math.max(1, Math.round(owner.stats.maxHp * 0.015)), false);
-            } else if (pr.weaponId === 'vinyl_disc_launcher' && pr.ownerSlot >= 0) {
-              const owner = this.players[pr.ownerSlot];
-              if (owner) this.addBoneDjHype(owner, 6);
             }
 
             if (pr.bounces > 0) {
@@ -7943,6 +7969,16 @@ export class MelonCatEngine {
     if ((e.armorShred ?? 0) > 0) {
       dmg = Math.round(dmg * (1 + (e.armorShred ?? 0)));
     }
+    // Cinder-Smith Slagged molten vulnerability (+25% + Temper scaling)!
+    if ((e.slaggedTimer ?? 0) > 0) {
+      const slagOwner = e.slaggedOwnerSlot !== undefined && e.slaggedOwnerSlot !== -1 ? this.players[e.slaggedOwnerSlot] : null;
+      const slagMult = 1.25 + (slagOwner?.stats.temper ?? 0) * 0.0035;
+      dmg = Math.round(dmg * slagMult);
+    }
+    // Soul-Bound enemies take +28% bonus damage from Necromancer summons!
+    if ((e.soulBoundTimer ?? 0) > 0 && fromEngineering) {
+      dmg = Math.round(dmg * 1.28);
+    }
 
     if ((e.kind === 'boss' || e.kind === 'elite') && owner) {
       dmg = Math.round(dmg * (1 + owner.stats.bossDmgPct / 100));
@@ -8005,8 +8041,59 @@ export class MelonCatEngine {
     if (e.chillTimer > 0) this.save.frostKills += 1;
     if (e.burnTimer > 0) this.save.burningKills += 1;
     if (fromEngineering) this.save.engineeringKills += 1;
-    if (owner && ownerDef?.isBoneDj) {
-      this.addBoneDjHype(owner, e.kind === 'boss' ? 40 : e.kind === 'elite' ? 20 : 12);
+    // NECROMANCER PRIVATE SOULS CURRENCY:
+    // Base 1 Soul (3 elite, 10 boss), 2x if withered by Skull of the Undead, +1 bonus if Soul-Bound!
+    if (owner && ownerDef?.isNecromancer) {
+      const baseSouls = e.kind === 'boss' ? 10 : e.kind === 'elite' ? 3 : 1;
+      const fromSkull = (e.witherTimer ?? 0) > 0 || (e.witherAmount ?? 0) > 0.15;
+      const skullMult = fromSkull ? 2 : 1;
+      const sbBonus = (e.soulBoundTimer ?? 0) > 0 ? 1 : 0;
+      this.addNecroSouls(owner, baseSouls * skullMult + sbBonus, e.x, e.y, fromSkull ? '2x SKULL' : sbBonus ? '+SB' : undefined);
+    }
+    // Soul-Bound Censer of Echoes death burst!
+    if ((e.soulBoundTimer ?? 0) > 0) {
+      const sbSlot: PlayerSlotIndex = e.soulBoundOwnerSlot !== undefined && e.soulBoundOwnerSlot !== -1 ? e.soulBoundOwnerSlot : ownerSlot;
+      const sbOwner = this.players[sbSlot];
+      const censer = sbOwner?.itemCounts['censer_of_echoes'] ?? 0;
+      if (censer > 0) {
+        const echoR = 88 + censer * 24;
+        const echoDmg = Math.max(10, Math.round(14 * censer + this.wave * 2.5));
+        this.spawnRing(e.x, e.y, echoR, '#3ee89b');
+        for (const other of this.enemies) {
+          if (other.id !== e.id && other.hp > 0 && Math.hypot(other.x - e.x, other.y - e.y) <= echoR + other.radius) {
+            other.hp -= echoDmg;
+            this.applySoulBoundToEnemy(other, 4.0, sbSlot);
+          }
+        }
+      }
+    }
+    // Cursed death burst: launches a ghostly homing soul-bolt at the nearest living foe!
+    if ((e.cursedTimer ?? 0) > 0) {
+      const cSlot: PlayerSlotIndex = e.cursedOwnerSlot !== undefined && e.cursedOwnerSlot !== -1 ? e.cursedOwnerSlot : ownerSlot;
+      const cOwner = this.players[cSlot];
+      const nextTarget = this.enemies.find((ot) => ot.id !== e.id && ot.hp > 0);
+      if (nextTarget) {
+        const ang = Math.atan2(nextTarget.y - e.y, nextTarget.x - e.x);
+        this.projectiles.push({
+          fromPlayer: true, ownerSlot: cSlot, fromEngineering: true,
+          x: e.x, y: e.y, vx: Math.cos(ang) * 420, vy: Math.sin(ang) * 420,
+          radius: 8, damage: Math.max(8, Math.round(10 + (cOwner?.stats.soulbound ?? 0) * 0.6 + this.wave * 2)),
+          life: 1.5, color: '#3ee89b', accent: '#9cf6d9', knockback: 45, bounces: 0, pierce: 0,
+          aoeRadius: 0, chillDuration: 0, homing: true, crit: false, hitIds: new Set(), weaponId: 'skull_of_the_undead',
+        });
+      }
+    }
+    // Spores death spread: puffs spores to nearby enemies!
+    if ((e.sporedTimer ?? 0) > 0) {
+      const sSlot: PlayerSlotIndex = e.sporedOwnerSlot !== undefined && e.sporedOwnerSlot !== -1 ? e.sporedOwnerSlot : ownerSlot;
+      const sOwner = this.players[sSlot];
+      const spreadR = 115 + (sOwner?.stats.mycelium ?? 0) * 0.8;
+      this.spawnRing(e.x, e.y, spreadR, '#2dd4bf');
+      for (const other of this.enemies) {
+        if (other.id !== e.id && other.hp > 0 && Math.hypot(other.x - e.x, other.y - e.y) <= spreadR + other.radius) {
+          this.applySporedToEnemy(other, 4.5, sSlot);
+        }
+      }
     }
 
     // Grand Architect Vampire Syphon turret heal-on-kill!
@@ -8460,6 +8547,9 @@ export class MelonCatEngine {
       } else if (this.lobby.mode === 'gym') {
         this.save.gymCleared = true;
         recordWinBadgeForPlayers(this.save, charIds, 'gym');
+      } else if (this.lobby.mode === 'graveyard') {
+        this.save.graveyardCleared = true;
+        recordWinBadgeForPlayers(this.save, charIds, 'graveyard');
       } else if (this.lobby.mode === 'boss_rush') {
         this.save.bossRushCleared = true;
         recordWinBadgeForPlayers(this.save, charIds, 'boss_rush');
@@ -8625,6 +8715,8 @@ export class MelonCatEngine {
     for (const t of this.telegraphs) this.drawTelegraph(ctx, t);
     for (const pk of this.pickups) this.drawPickup(ctx, pk);
     for (const s of this.summons) this.drawSummon(ctx, s);
+    this.drawConstellationLinks(ctx);
+    this.drawRealmSummons(ctx);
     for (const e of this.enemies) this.drawEnemy(ctx, e);
     for (const il of this.illusions) this.drawIllusion(ctx, il);
     for (const p of this.players) {
@@ -8653,10 +8745,22 @@ export class MelonCatEngine {
     const isGym = this.lobby.mode === 'gym';
     const isVs = this.lobby.mode === 'vs';
     const isBossRush = this.lobby.mode === 'boss_rush';
+    const isGraveyard = this.lobby.mode === 'graveyard';
     const dangerDef = DANGER_MAP[this.danger];
 
-    // Theme palettes matched to Blob Madness, Mirror Arena, Junkyard, The Gym, VS Colosseum, Boss Rush, & unique Danger 0–5 realms
-    const theme = isBossRush
+    // Theme palettes matched to Blob Madness, Mirror Arena, Junkyard, The Gym, The Graveyard, VS Colosseum, Boss Rush, & unique Danger 0–5 realms
+    const theme = isGraveyard
+      ? {
+          outer: '#0e1214',
+          floor: this.isBossWave ? '#172022' : '#161a1e',
+          floorAlt: '#1c2226',
+          border: '#3ee89b',
+          grid: 'rgba(156,246,217,0.06)',
+          propMain: '#3ee89b',
+          propDark: '#101518',
+          accent: '#c9c2b2',
+        }
+      : isBossRush
       ? {
           outer: '#260b14',
           floor: this.wave === BOSS_RUSH_WAVES ? '#38101c' : '#2a1622',
@@ -8733,7 +8837,7 @@ export class MelonCatEngine {
                   accent: dangerDef.accentColor,
                 };
 
-    if (!isBlob && !isMirror && !isJunk && !isGym && !isVs) {
+    if (!isBlob && !isMirror && !isJunk && !isGym && !isVs && !isGraveyard) {
       if (this.arenaShape === 'cage') {
         theme.outer = '#2c3138';
         theme.floor = this.isBossWave ? '#40292d' : '#3d424a';
@@ -8817,8 +8921,13 @@ export class MelonCatEngine {
       }
 
       // Unique Danger 0–5 Realm Biome Scenery (standard mode only)
-      if (!isBlob && !isMirror && !isJunk && !isGym && !isVs && !isBossRush) {
+      if (!isBlob && !isMirror && !isJunk && !isGym && !isVs && !isBossRush && !isGraveyard) {
         this.drawDangerBiomeScenery(ctx, this.danger);
+      }
+
+      // Detailed The Graveyard bonus map scenery
+      if (isGraveyard) {
+        this.drawGraveyardScenery(ctx);
       }
 
       // Junkyard hazard stripe borders
@@ -10485,6 +10594,12 @@ export class MelonCatEngine {
       this.drawStatusCoatings(ctx, p.radius * 1.15, (p.fueledTimer ?? 0) > 0, (p.burnTimer ?? 0) > 0, Boolean(p.burnIsDouble), p.slot * 11 + 5);
       ctx.restore();
     }
+    if ((p.cursedTimer ?? 0) > 0 || (p.starMarkedTimer ?? 0) > 0 || (p.slaggedTimer ?? 0) > 0 || (p.sporedTimer ?? 0) > 0 || (p.soulBoundTimer ?? 0) > 0) {
+      ctx.save();
+      ctx.translate(p.x, p.y - bob - flyHeight);
+      this.drawRealmStatusCoatings(ctx, p.radius * 1.15, (p.cursedTimer ?? 0) > 0, (p.starMarkedTimer ?? 0) > 0, (p.slaggedTimer ?? 0) > 0, (p.sporedTimer ?? 0) > 0, p.slot * 13 + 7, (p.soulBoundTimer ?? 0) > 0);
+      ctx.restore();
+    }
 
     // Right Mechanical Hydraulic Punching Arm — drawn in WORLD space so it smoothly aims 360° toward the nearest enemy!
     if (mechStage >= 1) {
@@ -10579,7 +10694,6 @@ export class MelonCatEngine {
     let surgeY = 0;
     let scaleX = 1;
     let scaleY = 1;
-    const isFlailSwinging = def.id === 'anchor_flail' && w.swingProgress > 0;
     if (w.swingProgress > 0) {
       const u = clamp(1 - w.swingProgress, 0, 1);
       const sd = w.swingDir;
@@ -10618,14 +10732,7 @@ export class MelonCatEngine {
           scaleX = 1.2 - 0.2 * p;
           scaleY = 0.92 + 0.08 * p;
         }
-      } else if (def.id === 'magma_bore_drill') {
-        // High-frequency corkscrew bore lunge
-        const env = Math.sin(u * Math.PI);
-        surgeX = 34 * env;
-        surgeY = Math.sin(u * 48) * 3.2 * env;
-        scaleX = 1 + 0.12 * env;
-        swingRot = Math.sin(u * 36) * 0.08 * env;
-      } else if (def.id === 'watermelon_hammer' || def.id === 'seismic_fault_hammer') {
+      } else if (def.id === 'watermelon_hammer') {
         // Heavy windup rear-back -> crushing slam -> bounce settle
         if (u < 0.22) {
           const p = smooth(u / 0.22);
@@ -10647,26 +10754,20 @@ export class MelonCatEngine {
           scaleX = 1 + 0.16 * (1 - p);
           scaleY = 1 + 0.14 * (1 - p);
         }
-      } else if (def.id === 'thorny_vine') {
+      } else if (def.id === 'thorny_vine' || def.id === 'mycelium_whip') {
         // Elastic whip crack extension
         const env = Math.sin(u * Math.PI);
         swingRot = (-0.95 + 2.05 * smooth(u)) * sd * (1 - u * 0.3);
-        surgeX = 42 * env;
-        scaleX = 1 + 0.55 * env;
-      } else if (def.id === 'anchor_flail') {
-        // Heavy whipping naval chain arc
-        const env = Math.sin(u * Math.PI);
-        swingRot = (-1.2 + 2.65 * smooth(u)) * sd * (1 - u * 0.22);
-        surgeX = 44 * env;
-        scaleX = 1 + 0.12 * env;
-        scaleY = 1 + 0.12 * env;
-      } else if (def.id === 'kabuto_fan') {
-        // Sweeping gust flourish + fan flares open
-        const env = Math.sin(u * Math.PI);
-        swingRot = (-1.1 + 2.45 * smooth(u)) * sd * (1 - u * 0.35);
-        surgeX = 18 * env;
-        scaleX = 1 + 0.28 * env;
-        scaleY = 1 + 0.3 * env;
+        surgeX = (def.id === 'mycelium_whip' ? 48 : 42) * env;
+        scaleX = 1 + (def.id === 'mycelium_whip' ? 0.62 : 0.55) * env;
+      } else if (def.id === 'forge_hammer') {
+        // Heavy molten smith overhead slam with ground impact pause!
+        const slamT = Math.min(1, u * 1.75);
+        const eased = slamT * slamT * slamT;
+        swingRot = (-1.65 + 2.45 * eased) * sd;
+        surgeX = 24 * Math.sin(Math.min(1, u * 1.45) * Math.PI);
+        scaleX = 1 + 0.16 * (1 - u);
+        scaleY = 1 + 0.16 * (1 - u);
       } else if (def.id === 'can_of_gasoline') {
         // Pour tilt wobble when nozzle recoils, or heavy bash swing across arc
         const env = Math.sin(u * Math.PI);
@@ -10678,9 +10779,9 @@ export class MelonCatEngine {
           surgeX = 24 * env;
         }
       } else if (def.kind === 'melee' || def.id === 'turret_wrench') {
-        // Wide dynamic blade/scythe/katana/mic/wrench sweep!
-        const sweep = def.id === 'void_scythe' || def.id === 'folded_katana' ? 1.72 : 1.48;
-        const reach = def.id === 'void_scythe' || def.id === 'folded_katana' ? 28 : 22;
+        // Wide dynamic blade/scythe/wrench sweep!
+        const sweep = def.id === 'void_scythe' || def.id === 'the_scythe' ? 1.82 : 1.48;
+        const reach = def.id === 'void_scythe' || def.id === 'the_scythe' ? 32 : 22;
         if (u < 0.15) {
           const p = smooth(u / 0.15);
           swingRot = -sweep * 0.58 * sd * p;
@@ -10700,25 +10801,6 @@ export class MelonCatEngine {
       }
     }
     ctx.rotate(w.angle + swingRot);
-    // Extended anchor chain during anchor_flail swing
-    if (isFlailSwinging && surgeX > 4) {
-      ctx.save();
-      ctx.strokeStyle = '#18181b';
-      ctx.lineWidth = 5;
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.lineTo(surgeX + 10, 0);
-      ctx.stroke();
-      ctx.strokeStyle = '#94a3b8';
-      ctx.lineWidth = 2.6;
-      ctx.setLineDash([5, 4]);
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.lineTo(surgeX + 10, 0);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.restore();
-    }
     ctx.translate(surgeX, surgeY);
     ctx.scale(scaleX, scaleY);
     const kick = -w.recoil;
@@ -11118,6 +11200,12 @@ export class MelonCatEngine {
     }
 
     ctx.translate(e.x, e.y);
+    // Skull of the Undead visual WITHER: visibly shrink and pulse sickly emerald haze
+    const witherAmt = e.witherTimer && e.witherTimer > 0 ? clamp(e.witherAmount ?? 0.25, 0, 1) : 0;
+    if (witherAmt > 0) {
+      const shrink = 1 - Math.min(0.2, witherAmt * 0.19);
+      ctx.scale(shrink, shrink);
+    }
     // Boss Phase II / III Visible Danger Auras & Afterimages!
     if (e.kind === 'boss' && (e.bossPhase ?? 1) >= 2) {
       const bp = e.bossPhase ?? 1;
@@ -11207,6 +11295,20 @@ export class MelonCatEngine {
 
     if (e.kind === 'boss' && (e.bossArchetypeId === 'big_al' || (!e.bossArchetypeId && this.lobby.mode === 'gym'))) {
       this.drawBigAlBoss(ctx, e, isFlash);
+      ctx.restore();
+      return;
+    }
+
+    if (e.kind === 'boss' && (e.bossArchetypeId === 'lord_sepulcher' || (!e.bossArchetypeId && this.lobby.mode === 'graveyard'))) {
+      this.drawLordSepulcherBoss(ctx, e, isFlash);
+      if ((e.fueledTimer ?? 0) > 0 || e.burnTimer > 0) this.drawStatusCoatings(ctx, e.radius, (e.fueledTimer ?? 0) > 0, e.burnTimer > 0, Boolean(e.burnIsDouble), e.id);
+      if ((e.cursedTimer ?? 0) > 0 || (e.starMarkedTimer ?? 0) > 0 || (e.slaggedTimer ?? 0) > 0 || (e.sporedTimer ?? 0) > 0 || (e.soulBoundTimer ?? 0) > 0) {
+        this.drawRealmStatusCoatings(ctx, e.radius, (e.cursedTimer ?? 0) > 0, (e.starMarkedTimer ?? 0) > 0, (e.slaggedTimer ?? 0) > 0, (e.sporedTimer ?? 0) > 0, e.id, (e.soulBoundTimer ?? 0) > 0);
+      }
+      if (witherAmt > 0) {
+        ctx.fillStyle = `rgba(38, 120, 82, ${0.18 + witherAmt * 0.28})`;
+        ctx.beginPath(); ctx.arc(0, 0, e.radius * 0.96, 0, Math.PI * 2); ctx.fill();
+      }
       ctx.restore();
       return;
     }
@@ -11407,6 +11509,29 @@ export class MelonCatEngine {
     // Fueled / Burning / Double Burning detailed visual coatings on enemies & bosses!
     if ((e.fueledTimer ?? 0) > 0 || e.burnTimer > 0) {
       this.drawStatusCoatings(ctx, e.radius, (e.fueledTimer ?? 0) > 0, e.burnTimer > 0, Boolean(e.burnIsDouble), e.id);
+    }
+    if ((e.cursedTimer ?? 0) > 0 || (e.starMarkedTimer ?? 0) > 0 || (e.slaggedTimer ?? 0) > 0 || (e.sporedTimer ?? 0) > 0 || (e.soulBoundTimer ?? 0) > 0) {
+      this.drawRealmStatusCoatings(ctx, e.radius, (e.cursedTimer ?? 0) > 0, (e.starMarkedTimer ?? 0) > 0, (e.slaggedTimer ?? 0) > 0, (e.sporedTimer ?? 0) > 0, e.id, (e.soulBoundTimer ?? 0) > 0);
+    }
+
+    // Skull of the Undead visual Wither tint & decaying jade cracks
+    if (witherAmt > 0 && !isFlash) {
+      ctx.save();
+      ctx.fillStyle = `rgba(32, 92, 62, ${0.22 + witherAmt * 0.34})`;
+      ctx.beginPath();
+      ctx.arc(0, 0, e.radius * 0.98, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = `rgba(156, 246, 217, ${0.35 + witherAmt * 0.45})`;
+      ctx.lineWidth = 1.6;
+      for (let k = 0; k < 3; k++) {
+        const ca = k * 2.1 + e.id * 0.7;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(ca) * e.radius * 0.15, Math.sin(ca) * e.radius * 0.15);
+        ctx.lineTo(Math.cos(ca + 0.3) * e.radius * 0.55, Math.sin(ca + 0.3) * e.radius * 0.55);
+        ctx.lineTo(Math.cos(ca - 0.18) * e.radius * 0.85, Math.sin(ca - 0.18) * e.radius * 0.85);
+        ctx.stroke();
+      }
+      ctx.restore();
     }
 
     // Confused ? indicator!
@@ -12746,6 +12871,86 @@ export class MelonCatEngine {
       return;
     }
 
+    // 3b. FORGE HAMMER — Molten anvil shockwave slam with magma cracks & flying ember sparks!
+    if (wid === 'forge_hammer') {
+      const impact = Math.min(1, p * 1.6);
+      const ease = 1 - Math.pow(1 - impact, 3);
+      ctx.globalAlpha = a;
+      // Outer orange molten shock cone
+      const rad = R * (0.45 + ease * 0.58);
+      ctx.fillStyle = `rgba(249, 115, 22, ${0.28 * a})`;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.arc(0, 0, rad, -0.82, 0.82);
+      ctx.closePath();
+      ctx.fill();
+      // Jagged glowing magma fissure lines radiating from impact point
+      const cx = rad * 0.72;
+      ctx.strokeStyle = '#fef08a';
+      ctx.lineWidth = 3.2 * a;
+      for (let i = -2; i <= 2; i++) {
+        const ang = i * 0.34;
+        ctx.beginPath();
+        ctx.moveTo(cx * 0.45, Math.sin(ang) * 8);
+        ctx.lineTo(cx * 0.75, Math.sin(ang) * 28 + (i % 2 === 0 ? 7 : -6));
+        ctx.lineTo(rad * 1.02, Math.sin(ang) * 44);
+        ctx.stroke();
+      }
+      // Crisp forged shockwave crescent
+      ctx.strokeStyle = '#f97316';
+      ctx.lineWidth = 8.5 * a + 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, rad, -0.78, 0.78);
+      ctx.stroke();
+      ctx.strokeStyle = '#fff7ed';
+      ctx.lineWidth = 2.6 * a;
+      ctx.beginPath();
+      ctx.arc(0, 0, rad, -0.62, 0.62);
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
+
+    // 3c. MYCELIUM WHIP — Bioluminescent teal/coral fungal whip lash with bursting spore nodes!
+    if (wid === 'mycelium_whip') {
+      const len = R * (0.58 + Math.sin(Math.min(1, p * 1.38) * Math.PI * 0.5) * 0.5);
+      const amp = 30 * sd * Math.sin(p * Math.PI * 2.4) * (1 - p * 0.55);
+      ctx.globalAlpha = a;
+      ctx.strokeStyle = '#042f2e';
+      ctx.lineWidth = 12.5 * a + 3;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.bezierCurveTo(len * 0.32, amp, len * 0.66, -amp * 0.92, len, amp * 0.14);
+      ctx.stroke();
+      ctx.strokeStyle = '#14b8a6';
+      ctx.lineWidth = 7.5 * a + 1.5;
+      ctx.stroke();
+      ctx.strokeStyle = '#99f6e4';
+      ctx.lineWidth = 2.8 * a;
+      ctx.stroke();
+      // Glowing fungal spore nodes along lash
+      for (let i = 1; i <= 4; i++) {
+        const t = i / 5;
+        const tx = len * t;
+        const ty = Math.sin(t * Math.PI * 2) * amp * 0.5;
+        ctx.fillStyle = i % 2 === 0 ? '#fb7185' : '#fde047';
+        ctx.beginPath();
+        ctx.arc(tx, ty, (4.5 - i * 0.4) * a + 1, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Radiant blossom crack at whip tip
+      ctx.fillStyle = '#fb7185';
+      ctx.beginPath();
+      ctx.arc(len, amp * 0.14, 7.5 * a + 1.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.arc(len, amp * 0.14, 3.5 * a, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
+
     // 3. THORNY VINE — Whipping elastic S-curve vine with thorns & tip crack star!
     if (wid === 'thorny_vine') {
       const len = R * (0.55 + Math.sin(Math.min(1, p * 1.35) * Math.PI * 0.5) * 0.52);
@@ -13022,235 +13227,50 @@ export class MelonCatEngine {
       return;
     }
 
-    // 10. FOLDED KATANA — Precision iaijutsu white/crimson origami slash + paper diamonds!
-    if (wid === 'folded_katana') {
-      const outer = R * (0.9 + easeOut * 0.14);
+    // THE SCYTHE — Sweeping bone-and-obsidian crescent slash with trailing spectral jade arcs!
+    if (wid === 'the_scythe') {
+      const outer = R * (0.94 + easeOut * 0.16 + (tier - 1) * 0.03);
       ctx.globalAlpha = a;
-      // Clean razor ink stroke + ivory paper blade ribbon
-      drawCrescent(outer + 3, 28 * a, sweepStart, sweepEnd, '#18181b');
-      drawCrescent(outer, 20 * a, sweepStart, sweepEnd, '#fff1f2');
-      drawCrescent(outer - 3, 9 * a, sweepStart, sweepEnd, '#e11d48');
-      drawCrescent(outer - 1, 3.8 * a, sweepStart, sweepEnd, '#ffffff');
-      // Folded origami diamond confetti drifting outward
+      drawCrescent(outer + 6, 38 * a, sweepStart, sweepEnd, '#161a1e');
+      drawCrescent(outer + 2, 26 * a, sweepStart, sweepEnd, '#2e3438', '#3ee89b', 2);
+      drawCrescent(outer - 2, 16 * a, sweepStart, sweepEnd, '#3ee89b');
+      drawCrescent(outer - 4, 8 * a, sweepStart, sweepEnd, '#c9c2b2');
+      drawCrescent(outer - 1, 3.8 * a, sweepStart, sweepEnd, '#9cf6d9');
+      // Soul-bound jade rune flecks trailing off the reaping arc
       for (let i = 0; i < 7; i++) {
         const f = i / 6;
         const da = -half + sl.arcWidth * f;
-        const dr = outer * (0.76 + easeOut * 0.34) + (i % 2 === 0 ? 8 : -10);
+        const dr = outer * (0.72 + easeOut * 0.34) + (i % 2 === 0 ? 10 : -8);
         const dx = Math.cos(da) * dr;
         const dy = Math.sin(da) * dr;
         ctx.save();
         ctx.translate(dx, dy);
-        ctx.rotate(da + p * 3 + i);
-        ctx.fillStyle = i % 2 === 0 ? '#fff1f2' : '#fb7185';
-        ctx.strokeStyle = '#18181b';
-        ctx.lineWidth = 1.2;
+        ctx.rotate(da + p * 3.4);
+        ctx.fillStyle = i % 2 === 0 ? '#9cf6d9' : '#c9c2b2';
         ctx.beginPath();
-        ctx.moveTo(0, -6 * a);
-        ctx.lineTo(4.5 * a, 0);
-        ctx.lineTo(0, 6 * a);
-        ctx.lineTo(-4.5 * a, 0);
+        ctx.moveTo(0, -5.5 * a);
+        ctx.lineTo(3.8 * a, 0);
+        ctx.lineTo(0, 5.5 * a);
+        ctx.lineTo(-3.8 * a, 0);
         ctx.closePath();
         ctx.fill();
-        ctx.stroke();
         ctx.restore();
       }
-      ctx.restore();
-      return;
-    }
-
-    // 11. KABUTO FAN — Layered billowing crimson/ivory wind-wave gusts + curling ribbons!
-    if (wid === 'kabuto_fan') {
-      ctx.globalAlpha = a * 0.94;
-      for (let layer = 0; layer < 3; layer++) {
-        const lr = R * (0.52 + layer * 0.22 + easeOut * 0.16);
-        const col = layer === 2 ? '#fff1f2' : layer === 1 ? '#fb7185' : '#e11d48';
-        drawCrescent(lr, (16 + layer * 4) * a, sweepStart, sweepEnd, col);
-      }
-      // Swirling wind streaks shooting forward
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 2.6 * a;
-      for (let i = -2; i <= 2; i++) {
-        const wa = i * (half * 0.38);
-        const r1 = R * (0.38 + p * 0.28);
-        const r2 = r1 + 26 * a;
-        ctx.beginPath();
-        ctx.moveTo(Math.cos(wa) * r1, Math.sin(wa) * r1);
-        ctx.quadraticCurveTo(
-          Math.cos(wa + 0.12 * sd) * ((r1 + r2) * 0.5),
-          Math.sin(wa + 0.12 * sd) * ((r1 + r2) * 0.5),
-          Math.cos(wa) * r2,
-          Math.sin(wa) * r2
-        );
-        ctx.stroke();
-      }
-      ctx.restore();
-      return;
-    }
-
-    // 12. ANCHOR FLAIL — Heavy chain sweep + teal sea-spray wave + iron anchor head flash!
-    if (wid === 'anchor_flail') {
-      const outer = R * (0.85 + easeOut * 0.12);
-      ctx.globalAlpha = a;
-      // Frothy teal ocean wake crescent
-      drawCrescent(outer, 34 * a, sweepStart, sweepEnd, '#0f766e', '#14161a', 2.2);
-      drawCrescent(outer - 4, 18 * a, sweepStart, sweepEnd, '#2dd4bf');
-      drawCrescent(outer - 1, 6.5 * a, sweepStart, sweepEnd, '#ccfbf1');
-      // Segmented steel chain sweeping out to tip anchor
-      const tipX = Math.cos(tipAng) * (outer * 0.92);
-      const tipY = Math.sin(tipAng) * (outer * 0.92);
-      ctx.strokeStyle = '#18181b';
-      ctx.lineWidth = 6.5;
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.lineTo(tipX, tipY);
-      ctx.stroke();
-      ctx.strokeStyle = '#cbd5e1';
-      ctx.lineWidth = 3.2;
-      ctx.setLineDash([7, 5]);
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.lineTo(tipX, tipY);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      // Bold sweeping anchor head flash at tip
+      // Subtle reaping blade tip silhouette
+      const tipX = Math.cos(tipAng) * (outer * 0.96);
+      const tipY = Math.sin(tipAng) * (outer * 0.96);
       ctx.save();
       ctx.translate(tipX, tipY);
-      ctx.rotate(tipAng);
-      ctx.fillStyle = '#475569';
-      ctx.strokeStyle = '#fbbf24';
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      ctx.moveTo(-10, -16);
-      ctx.quadraticCurveTo(18, 0, -10, 16);
-      ctx.lineTo(-2, 0);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      ctx.restore();
-      ctx.restore();
-      return;
-    }
-
-    // 13. MIC STAND SCYTHE — Electric neon equalizer wave arc + pulsing soundbars!
-    if (wid === 'mic_stand_scythe') {
-      const outer = R * (0.86 + easeOut * 0.14);
-      ctx.globalAlpha = a;
-      drawCrescent(outer + 4, 34 * a, sweepStart, sweepEnd, '#1e1b4b');
-      drawCrescent(outer, 22 * a, sweepStart, sweepEnd, '#e879f9', '#18181b', 2);
-      drawCrescent(outer - 5, 11 * a, sweepStart, sweepEnd, '#38bdf8');
-      drawCrescent(outer - 2, 4 * a, sweepStart, sweepEnd, '#fdf4ff');
-      // Pulsing neon equalizer bars radiating off the sweep
-      for (let i = 0; i < 8; i++) {
-        const f = i / 7;
-        const ba = -half + sl.arcWidth * f;
-        const bh = (10 + Math.abs(Math.sin(i * 1.9 + p * 8)) * 18) * a;
-        const r1 = outer * 0.92;
-        ctx.strokeStyle = i % 2 === 0 ? '#f472b6' : '#38bdf8';
-        ctx.lineWidth = 4.5 * a;
-        ctx.beginPath();
-        ctx.moveTo(Math.cos(ba) * r1, Math.sin(ba) * r1);
-        ctx.lineTo(Math.cos(ba) * (r1 + bh), Math.sin(ba) * (r1 + bh));
-        ctx.stroke();
-      }
-      ctx.restore();
-      return;
-    }
-
-    // 14. MAGMA BORE DRILL — Swirling incandescent helical cone + vortex rings!
-    if (wid === 'magma_bore_drill') {
-      const len = R * (0.58 + easeOut * 0.5);
-      ctx.globalAlpha = a;
-      // Glowing outer magma thrust cone
-      ctx.fillStyle = '#ea580c';
-      ctx.strokeStyle = '#18181b';
-      ctx.lineWidth = 2.4;
-      ctx.beginPath();
-      ctx.moveTo(0, -24 * a);
-      ctx.lineTo(len, 0);
-      ctx.lineTo(0, 24 * a);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      // White-hot drill core
-      ctx.fillStyle = '#fef08a';
-      ctx.beginPath();
-      ctx.moveTo(4, -10 * a);
-      ctx.lineTo(len * 0.92, 0);
-      ctx.lineTo(4, 10 * a);
-      ctx.closePath();
-      ctx.fill();
-      // Spinning helical spiral bands along cone
-      for (let k = 0; k < 4; k++) {
-        const frac = (k * 0.23 + p * 0.65) % 1;
-        const rx = frac * len * 0.88;
-        const rh = (1 - frac) * 26 * a + 4;
-        ctx.strokeStyle = k % 2 === 0 ? '#fef08a' : '#f97316';
-        ctx.lineWidth = 4 * a;
-        ctx.beginPath();
-        ctx.ellipse(rx, 0, 5.5 * a, rh, 0, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-      // Flying molten sparks
-      ctx.fillStyle = '#fef08a';
-      for (let k = 0; k < 6; k++) {
-        const sy = (k % 2 === 0 ? 1 : -1) * (10 + k * 4.5 + p * 12);
-        ctx.beginPath();
-        ctx.arc(len * (0.3 + k * 0.11), sy, 3.2 * a, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.restore();
-      return;
-    }
-
-    // 15. SEISMIC FAULT HAMMER — Jagged tectonic magma slam + flying obsidian shards!
-    if (wid === 'seismic_fault_hammer') {
-      const ix = R * 0.6;
-      const blastR = R * (0.48 + easeOut * 0.56);
-      ctx.globalAlpha = a;
-      // Heavy sweeping trail
-      drawCrescent(R * 0.82, 32 * a, -half * 0.9 * sd, 0.25 * sd, '#44403c', '#f97316', 2);
-      ctx.save();
-      ctx.translate(ix, 0);
-      // Molten ring shockwave
-      ctx.strokeStyle = '#f97316';
-      ctx.lineWidth = 11 * a;
-      ctx.beginPath();
-      ctx.arc(0, 0, blastR * 0.8, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.strokeStyle = '#fef08a';
-      ctx.lineWidth = 4 * a;
-      ctx.beginPath();
-      ctx.arc(0, 0, blastR * 0.9, 0, Math.PI * 2);
-      ctx.stroke();
-      // Glowing lava fault cracks
-      for (let k = 0; k < 8; k++) {
-        const ca = (Math.PI * 2 * k) / 8 + 0.15;
-        ctx.strokeStyle = '#f97316';
-        ctx.lineWidth = 5.5 * a;
-        ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.lineTo(Math.cos(ca + 0.14) * blastR * 0.56, Math.sin(ca + 0.14) * blastR * 0.56);
-        ctx.lineTo(Math.cos(ca - 0.1) * blastR, Math.sin(ca - 0.1) * blastR);
-        ctx.stroke();
-        ctx.strokeStyle = '#fef08a';
-        ctx.lineWidth = 2 * a;
-        ctx.stroke();
-      }
-      // Flying obsidian rock shards
-      ctx.fillStyle = '#292524';
-      ctx.strokeStyle = '#f97316';
+      ctx.rotate(tipAng + Math.PI * 0.5 * sd);
+      ctx.fillStyle = '#c9c2b2';
+      ctx.strokeStyle = '#3ee89b';
       ctx.lineWidth = 1.6;
-      for (let k = 0; k < 6; k++) {
-        const ca = (Math.PI * 2 * k) / 6 + p * 0.7;
-        const cr = blastR * (0.55 + (k % 2) * 0.3);
-        ctx.beginPath();
-        ctx.moveTo(Math.cos(ca) * cr, Math.sin(ca) * cr - 7 * a);
-        ctx.lineTo(Math.cos(ca) * cr + 6 * a, Math.sin(ca) * cr + 4 * a);
-        ctx.lineTo(Math.cos(ca) * cr - 6 * a, Math.sin(ca) * cr + 3 * a);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-      }
+      ctx.beginPath();
+      ctx.moveTo(0, -14 * a);
+      ctx.quadraticCurveTo(10 * a, 0, 0, 14 * a);
+      ctx.quadraticCurveTo(3 * a, 0, 0, -14 * a);
+      ctx.fill();
+      ctx.stroke();
       ctx.restore();
       ctx.restore();
       return;
@@ -13710,6 +13730,14 @@ export class MelonCatEngine {
     const playerSnaps: PlayerHudSnapshot[] = this.players.map((p) => {
       for (const w of p.weapons) if (w.tier > highestTierHeld) highestTierHeld = w.tier;
       const binding = getPlayerBinding(p.slot, this.lobby.playerCount);
+      const isNecro = Boolean(CHARACTER_MAP[p.characterId].isNecromancer);
+      const necroSums = isNecro ? this.getNecroWeaponTierSums(p) : null;
+      const skullSum = necroSums?.skullSum ?? 0;
+      const scytheSum = necroSums?.scytheSum ?? 0;
+      const skullLv = this.getEffectiveNecroMasteryLv(skullSum);
+      const scytheLv = this.getEffectiveNecroMasteryLv(scytheSum);
+      const ironKeys = p.itemCounts['iron_gate_key'] ?? 0;
+      const boneFlutes = p.itemCounts['bone_flute'] ?? 0;
       return {
         slot: p.slot,
         label: binding.label,
@@ -13768,6 +13796,26 @@ export class MelonCatEngine {
         fueled: (p.fueledTimer ?? 0) > 0,
         burning: (p.burnTimer ?? 0) > 0,
         doubleBurning: Boolean(p.burnIsDouble),
+        cursed: (p.cursedTimer ?? 0) > 0,
+        starMarked: (p.starMarkedTimer ?? 0) > 0,
+        slagged: (p.slaggedTimer ?? 0) > 0,
+        spored: (p.sporedTimer ?? 0) > 0,
+        soulBound: (p.soulBoundTimer ?? 0) > 0,
+        souls: p.souls ?? 0,
+        totalSoulsEarned: p.totalSoulsEarned ?? 0,
+        necroFamily: necroSums?.family ?? null,
+        skullTierSum: skullSum,
+        scytheTierSum: scytheSum,
+        skullMasteryLv: skullLv,
+        scytheMasteryLv: scytheLv,
+        skullSummonCost: getNecroSummonCost('skull', skullLv, ironKeys),
+        scytheSummonCost: getNecroSummonCost('scythe', scytheLv, ironKeys),
+        necroSummonCap:
+          this.lobby.mode === 'vs'
+            ? 5
+            : getNecroSummonCap(p.stats.soulbound ?? 0, boneFlutes),
+        necroSummonCd: p.necroSummonCd ?? 0,
+        activeSummonCount: this.realmSummons.filter((s) => s.ownerSlot === p.slot).length,
       };
     });
 
@@ -13804,7 +13852,9 @@ export class MelonCatEngine {
                   ? 'The Old Mech'
                   : this.lobby.mode === 'gym'
                     ? 'Big Al'
-                    : DANGER_MAP[this.danger].bossName
+                    : this.lobby.mode === 'graveyard'
+                      ? 'Lord Sepulcher'
+                      : DANGER_MAP[this.danger].bossName
           : 'Elite Brawler'
         : '',
       bossAttackLabel: boss && boss.kind === 'boss' ? boss.bossAttackLabel : '',
@@ -13846,176 +13896,7 @@ export class MelonCatEngine {
   // ---- 8 SIGNATURE EXPANSION: ULTRA-DETAILED RENDERERS ----
 
   private drawSignatureWorldEffects(ctx: CanvasRenderingContext2D) {
-    const t = this.runTimeSec;
-
-    // 1. Chrono-Chef Brass Oven Timer Domes
-    for (const dm of this.ovenDomes) {
-      const prog = 1 - Math.max(0, dm.timer / dm.maxTimer);
-      ctx.save();
-      ctx.translate(dm.x, dm.y);
-      const grad = ctx.createRadialGradient(0, 0, dm.radius * 0.15, 0, 0, dm.radius);
-      grad.addColorStop(0, `rgba(254, 240, 138, ${0.18 + prog * 0.2})`);
-      grad.addColorStop(0.7, `rgba(249, 115, 22, ${0.22 + prog * 0.25})`);
-      grad.addColorStop(1, `rgba(180, 83, 9, ${0.42 + prog * 0.2})`);
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(0, 0, dm.radius, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = prog > 0.75 ? '#ef4444' : '#fbbf24';
-      ctx.lineWidth = 4;
-      ctx.stroke();
-      // Clock ticks & rotating hand
-      for (let k = 0; k < 12; k++) {
-        const a = (Math.PI * 2 * k) / 12;
-        ctx.strokeStyle = 'rgba(254, 243, 199, 0.7)';
-        ctx.lineWidth = k % 3 === 0 ? 3 : 1.5;
-        ctx.beginPath();
-        ctx.moveTo(Math.cos(a) * (dm.radius - 12), Math.sin(a) * (dm.radius - 12));
-        ctx.lineTo(Math.cos(a) * (dm.radius - 3), Math.sin(a) * (dm.radius - 3));
-        ctx.stroke();
-      }
-      const handAng = -Math.PI / 2 + prog * Math.PI * 2;
-      ctx.strokeStyle = '#fffbeb';
-      ctx.lineWidth = 3.5;
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.lineTo(Math.cos(handAng) * (dm.radius * 0.65), Math.sin(handAng) * (dm.radius * 0.65));
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    // 2. Tecton Jagged Lava Fissure Lines
-    for (const f of this.fissures) {
-      if (f.trail.length < 2) continue;
-      const ratio = clamp(f.life / f.maxLife, 0.1, 1);
-      ctx.save();
-      ctx.globalAlpha = ratio;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      // Outer obsidian crack
-      ctx.strokeStyle = '#1c1917';
-      ctx.lineWidth = 18;
-      ctx.beginPath();
-      ctx.moveTo(f.trail[0].x, f.trail[0].y);
-      for (let k = 1; k < f.trail.length; k++) ctx.lineTo(f.trail[k].x, f.trail[k].y);
-      ctx.stroke();
-      // Molten orange core
-      ctx.strokeStyle = '#f97316';
-      ctx.lineWidth = 10;
-      ctx.stroke();
-      ctx.strokeStyle = '#fef08a';
-      ctx.lineWidth = 4;
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    // 3. Captain Barnacle Kraken Tentacle Bursts
-    for (const tb of this.tentacleBursts) {
-      const ratio = clamp(tb.life / tb.maxLife, 0, 1);
-      ctx.save();
-      ctx.translate(tb.x, tb.y);
-      ctx.globalAlpha = ratio;
-      const wg = ctx.createRadialGradient(0, 0, 6, 0, 0, tb.radius);
-      wg.addColorStop(0, '#0f172a');
-      wg.addColorStop(0.55, '#0f766e');
-      wg.addColorStop(1, 'rgba(192,132,252,0)');
-      ctx.fillStyle = wg;
-      ctx.beginPath();
-      ctx.arc(0, 0, tb.radius * (0.85 + (1 - ratio) * 0.25), 0, Math.PI * 2);
-      ctx.fill();
-      for (let k = 0; k < 5; k++) {
-        const ang = tb.seed + (Math.PI * 2 * k) / 5 + t * 2.2;
-        const reach = tb.radius * 0.8 * Math.sin(ratio * Math.PI);
-        ctx.strokeStyle = '#1e1b4b';
-        ctx.lineWidth = 12;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.quadraticCurveTo(
-          Math.cos(ang + 0.5) * reach * 0.55,
-          Math.sin(ang + 0.5) * reach * 0.55 - 12,
-          Math.cos(ang) * reach,
-          Math.sin(ang) * reach - 20
-        );
-        ctx.stroke();
-        ctx.strokeStyle = k % 2 === 0 ? '#a855f7' : '#2dd4bf';
-        ctx.lineWidth = 6.5;
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
-
-    // 4. Solaris Prism Floating Golden Satellites & Bone-DJ Neon Backup Skeleton Dancers
-    for (const p of this.players) {
-      if (!p.alive) continue;
-      if (p.prismNodes) {
-        for (const node of p.prismNodes) {
-          ctx.save();
-          ctx.translate(node.x, node.y);
-          ctx.rotate(t * 2.4 + node.ang);
-          const pg = ctx.createRadialGradient(0, 0, 2, 0, 0, 22);
-          pg.addColorStop(0, 'rgba(255,255,255,0.95)');
-          pg.addColorStop(0.5, 'rgba(253,224,71,0.5)');
-          pg.addColorStop(1, 'rgba(56,189,248,0)');
-          ctx.fillStyle = pg;
-          ctx.beginPath();
-          ctx.arc(0, 0, 22, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = '#e0f2fe';
-          ctx.strokeStyle = '#f59e0b';
-          ctx.lineWidth = 2.4;
-          ctx.beginPath();
-          ctx.moveTo(0, -14);
-          ctx.lineTo(11, 0);
-          ctx.lineTo(0, 14);
-          ctx.lineTo(-11, 0);
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
-          ctx.fillStyle = '#f472b6';
-          ctx.beginPath();
-          ctx.moveTo(0, -14);
-          ctx.lineTo(11, 0);
-          ctx.lineTo(0, 0);
-          ctx.closePath();
-          ctx.fill();
-          ctx.restore();
-        }
-      }
-      if ((p.dancerCount ?? 0) > 0) {
-        const count = p.dancerCount ?? 0;
-        const hot = (p.dancerOverdriveTimer ?? 0) > 0;
-        for (let k = 0; k < count; k++) {
-          const ang = t * (hot ? 3.8 : 2.2) + (Math.PI * 2 * k) / count;
-          const sx = p.x + Math.cos(ang) * 58;
-          const sy = p.y + Math.sin(ang) * 58 + Math.sin(t * 9 + k) * 4;
-          ctx.save();
-          ctx.translate(sx, sy);
-          // Neon skull dancer + glowsticks
-          ctx.strokeStyle = hot ? '#38bdf8' : '#e879f9';
-          ctx.lineWidth = 3;
-          ctx.beginPath();
-          ctx.moveTo(-10, -2); ctx.lineTo(-16, -12 + Math.sin(t * 14 + k) * 4);
-          ctx.moveTo(10, -2); ctx.lineTo(16, -12 - Math.sin(t * 14 + k) * 4);
-          ctx.stroke();
-          ctx.fillStyle = '#f8fafc';
-          ctx.strokeStyle = '#18181b';
-          ctx.lineWidth = 2;
-          ctx.beginPath();
-          ctx.arc(0, -4, 9, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-          ctx.fillStyle = hot ? '#38bdf8' : '#e879f9';
-          ctx.beginPath();
-          ctx.arc(-3, -5, 2.2, 0, Math.PI * 2);
-          ctx.arc(3, -5, 2.2, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = '#f8fafc';
-          ctx.fillRect(-5, 4, 10, 6);
-          ctx.restore();
-        }
-      }
-    }
+    this.drawSoulDrainTethers(ctx);
   }
 
   private drawSignatureCharacterOverlay(
@@ -14027,26 +13908,6 @@ export class MelonCatEngine {
     bs: number
   ) {
     const t = this.runTimeSec;
-    // Active transform visual overrides
-    if ((p.burrowTimer ?? 0) > 0) {
-      ctx.fillStyle = '#78350f';
-      ctx.strokeStyle = '#f97316';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.ellipse(0, drawH * 0.16, drawW * 0.62, drawH * 0.34, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      return;
-    }
-    if ((p.craneDashTimer ?? 0) > 0) {
-      ctx.fillStyle = '#fff1f2';
-      ctx.strokeStyle = '#e11d48';
-      ctx.lineWidth = 2.4;
-      ctx.beginPath();
-      ctx.moveTo(22, 0); ctx.lineTo(-10, -18); ctx.lineTo(-2, 0); ctx.lineTo(-10, 18); ctx.closePath();
-      ctx.fill(); ctx.stroke();
-      return;
-    }
 
     switch (def.accessory.badgeType) {
       case 'conductor_vex': {
@@ -14072,139 +13933,132 @@ export class MelonCatEngine {
         ctx.beginPath(); ctx.arc(0, drawH * 0.14, 4.5, 0, Math.PI * 2); ctx.fill();
         break;
       }
-      case 'magneto_pup': {
-        const isNorth = p.magnetPolarity !== 'south';
-        const magCol = isNorth ? '#38bdf8' : '#f43f5e';
-        // Dual orbiting N/S horseshoe magnets
-        for (const side of [-1, 1]) {
-          const mx = side * (drawW * 0.54);
-          const my = Math.sin(t * 4 + side) * 4;
-          ctx.strokeStyle = magCol;
-          ctx.lineWidth = 4.2;
-          ctx.beginPath();
-          ctx.arc(mx, my, 8 * bs, Math.PI * 0.25, Math.PI * 1.75);
-          ctx.stroke();
-        }
-        // Metallic visor band
-        ctx.fillStyle = '#1e293b';
-        ctx.strokeStyle = magCol;
+      case 'necromancer': {
+        // Detailed Graveyard Necromancer: tattered hooded shroud, bone pauldrons, skull clasp, glowing emerald eyes & floating soul lantern!
+        // Shroud cape trim & tattered lower mantle
+        ctx.fillStyle = '#1b2024';
+        ctx.strokeStyle = '#2e3438';
         ctx.lineWidth = 2;
-        ctx.fillRect(-drawW * 0.36, -drawH * 0.28, drawW * 0.72, 9);
-        ctx.strokeRect(-drawW * 0.36, -drawH * 0.28, drawW * 0.72, 9);
-        break;
-      }
-      case 'origami_ronin': {
-        // Pleated white samurai kabuto hat + crimson crest
-        ctx.fillStyle = '#fff1f2';
-        ctx.strokeStyle = '#18181b';
-        ctx.lineWidth = 2.2;
         ctx.beginPath();
-        ctx.moveTo(0, -drawH * 0.62);
-        ctx.lineTo(drawW * 0.52, -drawH * 0.22);
-        ctx.lineTo(-drawW * 0.52, -drawH * 0.22);
+        ctx.moveTo(-drawW * 0.48, drawH * 0.04);
+        ctx.lineTo(drawW * 0.48, drawH * 0.04);
+        ctx.lineTo(drawW * 0.56, drawH * 0.46);
+        ctx.lineTo(drawW * 0.24, drawH * 0.34);
+        ctx.lineTo(0, drawH * 0.48);
+        ctx.lineTo(-drawW * 0.24, drawH * 0.34);
+        ctx.lineTo(-drawW * 0.56, drawH * 0.46);
         ctx.closePath();
         ctx.fill(); ctx.stroke();
-        ctx.fillStyle = '#e11d48';
+        // Emerald rune hem
+        ctx.strokeStyle = 'rgba(62,232,155,0.6)';
+        ctx.lineWidth = 1.6;
         ctx.beginPath();
-        ctx.moveTo(0, -drawH * 0.56);
-        ctx.lineTo(7, -drawH * 0.34);
-        ctx.lineTo(-7, -drawH * 0.34);
-        ctx.closePath();
-        ctx.fill();
-        break;
-      }
-      case 'chrono_chef': {
-        // Towering pleated white chef toque hat + brass monocle timer
-        ctx.fillStyle = '#f8fafc';
-        ctx.strokeStyle = '#18181b';
-        ctx.lineWidth = 2.2;
-        ctx.beginPath();
-        ctx.arc(-8 * bs, -drawH * 0.48, 9 * bs, 0, Math.PI * 2);
-        ctx.arc(0, -drawH * 0.54, 11 * bs, 0, Math.PI * 2);
-        ctx.arc(8 * bs, -drawH * 0.48, 9 * bs, 0, Math.PI * 2);
-        ctx.fill(); ctx.stroke();
-        ctx.fillRect(-13 * bs, -drawH * 0.43, 26 * bs, 12 * bs);
-        ctx.strokeRect(-13 * bs, -drawH * 0.43, 26 * bs, 12 * bs);
-        // Brass monocle
-        ctx.strokeStyle = '#f59e0b';
-        ctx.lineWidth = 2.4;
-        ctx.beginPath();
-        ctx.arc(9 * bs, -drawH * 0.14, 6 * bs, 0, Math.PI * 2);
+        ctx.moveTo(-drawW * 0.46, drawH * 0.36);
+        ctx.lineTo(0, drawH * 0.42);
+        ctx.lineTo(drawW * 0.46, drawH * 0.36);
         ctx.stroke();
-        break;
-      }
-      case 'captain_barnacle': {
-        // Gold-trimmed pirate tricorn hat + teal feather
-        ctx.fillStyle = '#1e293b';
-        ctx.strokeStyle = '#fbbf24';
-        ctx.lineWidth = 2.4;
-        ctx.beginPath();
-        ctx.moveTo(-drawW * 0.56, -drawH * 0.24);
-        ctx.quadraticCurveTo(0, -drawH * 0.66, drawW * 0.56, -drawH * 0.24);
-        ctx.quadraticCurveTo(0, -drawH * 0.16, -drawW * 0.56, -drawH * 0.24);
-        ctx.fill(); ctx.stroke();
-        ctx.fillStyle = '#2dd4bf';
-        ctx.beginPath();
-        ctx.ellipse(drawW * 0.34, -drawH * 0.44, 5 * bs, 11 * bs, 0.55, 0, Math.PI * 2);
-        ctx.fill();
-        // Wave crest under captain during Tidal Surge
-        if ((p.tidalSurgeTimer ?? 0) > 0) {
-          ctx.strokeStyle = '#5eead4';
-          ctx.lineWidth = 5;
-          ctx.beginPath();
-          ctx.arc(0, drawH * 0.2, drawW * 0.68, 0, Math.PI);
-          ctx.stroke();
-        }
-        break;
-      }
-      case 'solaris_prism': {
-        // Radiant spinning golden sun-astrolabe crown
-        ctx.save();
-        ctx.translate(0, -drawH * 0.42);
-        ctx.rotate(t * 1.4);
-        ctx.strokeStyle = '#fde047';
-        ctx.lineWidth = 2.2;
-        for (let k = 0; k < 8; k++) {
-          const a = (Math.PI * 2 * k) / 8;
-          ctx.beginPath();
-          ctx.moveTo(Math.cos(a) * 8, Math.sin(a) * 8);
-          ctx.lineTo(Math.cos(a) * 16, Math.sin(a) * 16);
-          ctx.stroke();
-        }
-        ctx.restore();
-        break;
-      }
-      case 'bone_dj': {
-        // Neon pulsing DJ headphones + mini vinyl aura
-        const pulse = 1 + Math.sin(t * 12) * 0.1;
-        ctx.strokeStyle = '#e879f9';
-        ctx.lineWidth = 4;
-        ctx.beginPath();
-        ctx.arc(0, -drawH * 0.22, drawW * 0.46, Math.PI, Math.PI * 2);
-        ctx.stroke();
+        // Bone pauldrons on shoulders
+        ctx.fillStyle = '#c9c2b2';
+        ctx.strokeStyle = '#161a1e';
+        ctx.lineWidth = 1.8;
         for (const side of [-1, 1]) {
-          ctx.fillStyle = side < 0 ? '#38bdf8' : '#e879f9';
-          ctx.strokeStyle = '#18181b';
-          ctx.lineWidth = 2;
           ctx.beginPath();
-          ctx.ellipse(side * drawW * 0.46, -drawH * 0.16, 6 * pulse, 10 * pulse, 0, 0, Math.PI * 2);
+          ctx.ellipse(side * drawW * 0.42, drawH * 0.06, 9 * bs, 5.5 * bs, side * 0.35, 0, Math.PI * 2);
           ctx.fill(); ctx.stroke();
         }
-        break;
-      }
-      case 'tecton': {
-        // Riveted iron miner helmet + glowing headlamp + obsidian shoulders
-        ctx.fillStyle = '#44403c';
-        ctx.strokeStyle = '#f97316';
-        ctx.lineWidth = 2.2;
+        // Central skull clasp on cloak chest
+        ctx.fillStyle = '#e7e2d5';
         ctx.beginPath();
-        ctx.arc(0, -drawH * 0.24, drawW * 0.44, Math.PI, Math.PI * 2);
+        ctx.arc(0, drawH * 0.14, 5.2 * bs, 0, Math.PI * 2);
+        ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#3ee89b';
+        ctx.beginPath();
+        ctx.arc(-1.8 * bs, drawH * 0.135, 1.3 * bs, 0, Math.PI * 2);
+        ctx.arc(1.8 * bs, drawH * 0.135, 1.3 * bs, 0, Math.PI * 2);
+        ctx.fill();
+        // Pointed tattered grave hood with dark shadow cavity
+        ctx.fillStyle = '#161a1e';
+        ctx.strokeStyle = '#3ee89b';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(-drawW * 0.56, -drawH * 0.02);
+        ctx.quadraticCurveTo(-drawW * 0.38, -drawH * 0.62, 0, -drawH * 0.78);
+        ctx.quadraticCurveTo(drawW * 0.38, -drawH * 0.62, drawW * 0.56, -drawH * 0.02);
+        ctx.quadraticCurveTo(0, -drawH * 0.24, -drawW * 0.56, -drawH * 0.02);
         ctx.closePath();
         ctx.fill(); ctx.stroke();
-        ctx.fillStyle = '#fef08a';
+        // Glowing spectral emerald eyes peering from beneath hood
+        ctx.fillStyle = '#9cf6d9';
         ctx.beginPath();
-        ctx.arc(0, -drawH * 0.34, 5.5 * bs, 0, Math.PI * 2);
+        ctx.ellipse(-6 * bs, -drawH * 0.16, 3.2 * bs, 2 * bs, -0.15, 0, Math.PI * 2);
+        ctx.ellipse(6 * bs, -drawH * 0.16, 3.2 * bs, 2 * bs, 0.15, 0, Math.PI * 2);
         ctx.fill();
+        // Orbiting miniature soul lantern
+        const lx = drawW * 0.58;
+        const ly = -drawH * 0.28 + Math.sin(t * 4.5 + p.slot) * 4;
+        ctx.strokeStyle = '#2e3438';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.moveTo(drawW * 0.44, -drawH * 0.06); ctx.lineTo(lx, ly - 5); ctx.stroke();
+        ctx.fillStyle = '#3ee89b';
+        ctx.beginPath(); ctx.arc(lx, ly, 4.4 * bs, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#9cf6d9';
+        ctx.beginPath(); ctx.arc(lx, ly, 2.2 * bs, 0, Math.PI * 2); ctx.fill();
+        break;
+      }
+      case 'astra_scribe': {
+        // Midnight scholar hat with brass armillary ring, crescent emblem & feather quill
+        ctx.fillStyle = '#172554';
+        ctx.strokeStyle = '#fbbf24';
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.ellipse(0, -drawH * 0.24, drawW * 0.66, 6 * bs, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(-drawW * 0.36, -drawH * 0.25);
+        ctx.lineTo(0, -drawH * 0.68);
+        ctx.lineTo(drawW * 0.36, -drawH * 0.25);
+        ctx.closePath();
+        ctx.fill(); ctx.stroke();
+        ctx.strokeStyle = '#fde047';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath(); ctx.ellipse(0, -drawH * 0.38, drawW * 0.44, 5 * bs, -0.22, 0, Math.PI * 2); ctx.stroke();
+        ctx.fillStyle = '#e0f2fe';
+        ctx.beginPath(); ctx.moveTo(8 * bs, -drawH * 0.38); ctx.quadraticCurveTo(22 * bs, -drawH * 0.72, 26 * bs, -drawH * 0.76); ctx.quadraticCurveTo(18 * bs, -drawH * 0.46, 10 * bs, -drawH * 0.34); ctx.fill();
+        break;
+      }
+      case 'cinder_smith': {
+        // Riveted volcanic smith helmet with glowing amber welding goggles & ember crest
+        ctx.fillStyle = '#292524';
+        ctx.strokeStyle = '#f97316';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath(); ctx.arc(0, -drawH * 0.22, drawW * 0.48, Math.PI, Math.PI * 2); ctx.closePath(); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#f97316';
+        ctx.fillRect(-3.5 * bs, -drawH * 0.56, 7 * bs, drawH * 0.28);
+        for (const gx of [-8, 8]) {
+          ctx.fillStyle = '#fef08a';
+          ctx.strokeStyle = '#fbbf24';
+          ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.arc(gx * bs, -drawH * 0.26, 5.2 * bs, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        }
+        // Scorched leather apron chest plate
+        ctx.fillStyle = '#7c2d12';
+        ctx.fillRect(-drawW * 0.34, drawH * 0.06, drawW * 0.68, drawH * 0.28);
+        break;
+      }
+      case 'myco_brewer': {
+        // Sculptural glowing teal toadstool cap with coral & cream spots!
+        ctx.fillStyle = '#fde68a';
+        ctx.beginPath(); ctx.ellipse(0, -drawH * 0.22, drawW * 0.58, 7 * bs, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#0f766e';
+        ctx.strokeStyle = '#042f2e';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(-drawW * 0.66, -drawH * 0.22);
+        ctx.quadraticCurveTo(0, -drawH * 0.88, drawW * 0.66, -drawH * 0.22);
+        ctx.quadraticCurveTo(0, -drawH * 0.32, -drawW * 0.66, -drawH * 0.22);
+        ctx.closePath();
+        ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#5eead4'; ctx.beginPath(); ctx.arc(-10 * bs, -drawH * 0.42, 4.2 * bs, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#fb7185'; ctx.beginPath(); ctx.arc(6 * bs, -drawH * 0.48, 4.8 * bs, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#fef08a'; ctx.beginPath(); ctx.arc(14 * bs, -drawH * 0.34, 3 * bs, 0, Math.PI * 2); ctx.fill();
         break;
       }
     }
@@ -14239,86 +14093,133 @@ export class MelonCatEngine {
           ctx.strokeRect(2 + kick + k * 5.5, -10 - k * 2, 4.5, 20 + k * 2);
         }
         return true;
-      case 'coil_rail_lance':
-        ctx.fillStyle = '#0f172a'; ctx.fillRect(-2 + kick, -5, 36, 10); ctx.strokeRect(-2 + kick, -5, 36, 10);
-        ctx.fillStyle = '#38bdf8'; ctx.fillRect(8 + kick, -2, 26, 4);
-        ctx.fillStyle = '#f59e0b'; for (let k = 0; k < 3; k++) ctx.fillRect(4 + kick + k * 7, -6, 3, 12);
-        return true;
-      case 'scrap_vortex_disc':
-        ctx.fillStyle = '#64748b'; ctx.beginPath(); ctx.arc(14 + kick, 0, 10, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-        ctx.fillStyle = '#38bdf8'; ctx.beginPath(); ctx.arc(14 + kick, 0, 4.5, 0, Math.PI * 2); ctx.fill();
-        return true;
-      case 'shuriken_flock':
-        ctx.fillStyle = '#fff1f2'; ctx.strokeStyle = '#e11d48';
-        ctx.beginPath();
-        for (let k = 0; k < 8; k++) {
-          const r = k % 2 === 0 ? 11 : 4; const a = (Math.PI * 2 * k) / 8;
-          if (k === 0) ctx.moveTo(12 + kick + Math.cos(a) * r, Math.sin(a) * r);
-          else ctx.lineTo(12 + kick + Math.cos(a) * r, Math.sin(a) * r);
+      case 'skull_of_the_undead': {
+        // Ultra-detailed horned ancient skull with glowing emerald jaw smoke flame!
+        const pulse = 1 + Math.sin(this.runTimeSec * 7) * 0.08;
+        ctx.save();
+        ctx.translate(10 + kick, 0);
+        // Spectral jade aura behind skull
+        const sg = ctx.createRadialGradient(0, 0, 2, 0, 0, 18 * pulse);
+        sg.addColorStop(0, 'rgba(156,246,217,0.7)');
+        sg.addColorStop(0.55, 'rgba(62,232,155,0.3)');
+        sg.addColorStop(1, 'rgba(62,232,155,0)');
+        ctx.fillStyle = sg;
+        ctx.beginPath(); ctx.arc(0, 0, 18 * pulse, 0, Math.PI * 2); ctx.fill();
+        // Swept obsidian-bone horns
+        ctx.fillStyle = '#2e3438';
+        ctx.strokeStyle = tier >= 3 ? '#3ee89b' : '#161a1e';
+        ctx.lineWidth = 1.6;
+        for (const side of [-1, 1]) {
+          ctx.beginPath();
+          ctx.moveTo(-2, side * 7);
+          ctx.quadraticCurveTo(-10, side * 16, 4, side * 18);
+          ctx.quadraticCurveTo(0, side * 11, 4, side * 7);
+          ctx.closePath();
+          ctx.fill(); ctx.stroke();
         }
-        ctx.closePath(); ctx.fill(); ctx.stroke();
+        // Cranium & carved jaw teeth
+        ctx.fillStyle = '#dcd5c7';
+        ctx.strokeStyle = tier >= 4 ? '#3ee89b' : '#161a1e';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(2, 0, 11, 9.5, 0, 0, Math.PI * 2);
+        ctx.fill(); ctx.stroke();
+        ctx.fillRect(8, -5.5, 5.5, 11);
+        ctx.strokeRect(8, -5.5, 5.5, 11);
+        // Glowing emerald eye sockets & jaw wisps
+        ctx.fillStyle = '#3ee89b';
+        ctx.beginPath();
+        ctx.ellipse(5, -3.6, 2.8, 2.2, 0.2, 0, Math.PI * 2);
+        ctx.ellipse(5, 3.6, 2.8, 2.2, -0.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#9cf6d9';
+        ctx.beginPath();
+        ctx.arc(16 + Math.sin(this.runTimeSec * 12) * 1.5, Math.sin(this.runTimeSec * 9) * 2, 3.2 * pulse, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
         return true;
-      case 'paper_crane_swarm':
-        ctx.fillStyle = '#fda4af';
-        ctx.beginPath(); ctx.moveTo(24 + kick, 0); ctx.lineTo(4 + kick, -10); ctx.lineTo(9 + kick, 0); ctx.lineTo(4 + kick, 10); ctx.closePath(); ctx.fill(); ctx.stroke();
+      }
+      case 'the_scythe': {
+        // Ultra-detailed curved bone-and-obsidian reaping scythe with jade rune tassel!
+        ctx.save();
+        ctx.translate(kick, 0);
+        // Dark twisted shaft
+        ctx.fillStyle = '#2e3438';
+        ctx.strokeStyle = '#161a1e';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.roundRect(-10, -2.5, 42, 5, 2.5);
+        ctx.fill(); ctx.stroke();
+        // Bone collar wrap & jade gem pommel
+        ctx.fillStyle = '#c9c2b2';
+        ctx.fillRect(22, -4, 5.5, 8);
+        ctx.strokeRect(22, -4, 5.5, 8);
+        ctx.fillStyle = '#3ee89b';
+        ctx.beginPath(); ctx.arc(-10, 0, 3.6, 0, Math.PI * 2); ctx.fill();
+        // Sweeping obsidian + bone crescent blade
+        ctx.fillStyle = '#1f262a';
+        ctx.strokeStyle = '#3ee89b';
+        ctx.lineWidth = tier >= 3 ? 2.4 : 1.8;
+        ctx.beginPath();
+        ctx.moveTo(27, -2);
+        ctx.quadraticCurveTo(38, -22, 8, -25);
+        ctx.quadraticCurveTo(25, -16, 22, -2);
+        ctx.closePath();
+        ctx.fill(); ctx.stroke();
+        // Bright honed bone edge highlight
+        ctx.strokeStyle = '#c9c2b2';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(22, -4);
+        ctx.quadraticCurveTo(27, -16, 11, -23);
+        ctx.stroke();
+        // Floating emerald rune tassel hanging off collar
+        ctx.strokeStyle = '#9cf6d9';
+        ctx.lineWidth = 1.8;
+        const sway = Math.sin(this.runTimeSec * 8) * 3;
+        ctx.beginPath();
+        ctx.moveTo(25, 4);
+        ctx.quadraticCurveTo(22 + sway, 12, 16 + sway, 16);
+        ctx.stroke();
+        ctx.restore();
         return true;
-      case 'folded_katana':
-        ctx.fillStyle = '#f8fafc';
-        ctx.beginPath(); ctx.moveTo(2 + kick, -2.5); ctx.lineTo(36 + kick, 0); ctx.lineTo(2 + kick, 2.5); ctx.closePath(); ctx.fill(); ctx.stroke();
-        ctx.fillStyle = '#e11d48'; ctx.fillRect(-2 + kick, -5, 6, 10);
+      }
+      case 'quill_of_comets':
+        ctx.fillStyle = '#38bdf8'; ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 1.8;
+        ctx.beginPath(); ctx.moveTo(2 + kick, 0); ctx.quadraticCurveTo(16 + kick, -12, 34 + kick, -2); ctx.quadraticCurveTo(16 + kick, 7, 2 + kick, 0); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#fef08a'; ctx.beginPath(); ctx.arc(33 + kick, -1, 3.2, 0, Math.PI * 2); ctx.fill();
         return true;
-      case 'kabuto_fan':
-        ctx.fillStyle = '#f43f5e';
-        ctx.beginPath(); ctx.moveTo(2 + kick, 0); ctx.arc(2 + kick, 0, 22, -0.7, 0.7); ctx.closePath(); ctx.fill(); ctx.stroke();
+      case 'astral_orrery':
+        ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 2.4;
+        ctx.beginPath(); ctx.ellipse(15 + kick, 0, 12, 6, -0.35, 0, Math.PI * 2); ctx.stroke();
+        ctx.fillStyle = '#38bdf8'; ctx.beginPath(); ctx.arc(15 + kick, 0, 5.5, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#fde047'; ctx.beginPath(); ctx.arc(26 + kick, -4, 2.8, 0, Math.PI * 2); ctx.fill();
         return true;
-      case 'baguette_mortar':
-        ctx.fillStyle = '#d97706'; ctx.beginPath(); ctx.ellipse(14 + kick, 0, 16, 6.5, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-        return true;
-      case 'pizza_cutter':
-        ctx.fillStyle = '#ef4444'; ctx.fillRect(-4 + kick, -3, 18, 6); ctx.strokeRect(-4 + kick, -3, 18, 6);
-        ctx.fillStyle = '#e2e8f0'; ctx.beginPath(); ctx.arc(20 + kick, 0, 9.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-        return true;
-      case 'anchor_flail':
-        ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(22 + kick, 0); ctx.stroke();
-        ctx.fillStyle = '#475569'; ctx.strokeStyle = tGlow; ctx.lineWidth = 2;
-        ctx.beginPath(); ctx.moveTo(16 + kick, -11); ctx.quadraticCurveTo(30 + kick, 0, 16 + kick, 11); ctx.lineTo(21 + kick, 0); ctx.closePath(); ctx.fill(); ctx.stroke();
-        return true;
-      case 'broadside_cannon':
-        ctx.fillStyle = '#334155'; ctx.fillRect(-4 + kick, -8, 28, 16); ctx.strokeRect(-4 + kick, -8, 28, 16);
-        ctx.fillStyle = '#f59e0b'; ctx.fillRect(21 + kick, -9.5, 4, 19);
-        return true;
-      case 'harpoon_repeater':
-        ctx.fillStyle = '#0d9488'; ctx.fillRect(-2 + kick, -4, 24, 8); ctx.strokeRect(-2 + kick, -4, 24, 8);
-        ctx.fillStyle = '#e2e8f0'; ctx.beginPath(); ctx.moveTo(34 + kick, 0); ctx.lineTo(22 + kick, -5); ctx.lineTo(22 + kick, 5); ctx.closePath(); ctx.fill();
-        return true;
-      case 'kraken_bell':
-        ctx.fillStyle = '#0f766e'; ctx.beginPath(); ctx.arc(12 + kick, 0, 10, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-        ctx.fillStyle = '#c084fc'; ctx.beginPath(); ctx.arc(12 + kick, 0, 4.5, 0, Math.PI * 2); ctx.fill();
-        return true;
-      case 'helios_beam_lance':
-        ctx.fillStyle = '#fde047'; ctx.fillRect(2 + kick, -3.5, 32, 7); ctx.strokeRect(2 + kick, -3.5, 32, 7);
-        ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.moveTo(38 + kick, 0); ctx.lineTo(26 + kick, -6); ctx.lineTo(26 + kick, 6); ctx.closePath(); ctx.fill();
-        return true;
-      case 'prism_chakram':
-        ctx.strokeStyle = '#7dd3fc'; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(14 + kick, 0, 10, 0, Math.PI * 2); ctx.stroke();
-        ctx.strokeStyle = '#f472b6'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(14 + kick, 0, 6.5, 0, Math.PI * 2); ctx.stroke();
-        return true;
-      case 'vinyl_disc_launcher':
-        ctx.fillStyle = '#1e1b4b'; ctx.beginPath(); ctx.arc(12 + kick, 0, 11, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-        ctx.fillStyle = '#e879f9'; ctx.beginPath(); ctx.arc(12 + kick, 0, 4, 0, Math.PI * 2); ctx.fill();
-        return true;
-      case 'mic_stand_scythe':
-        ctx.fillStyle = '#cbd5e1'; ctx.fillRect(0 + kick, -2, 26, 4); ctx.strokeRect(0 + kick, -2, 26, 4);
-        ctx.fillStyle = '#f472b6'; ctx.beginPath(); ctx.moveTo(24 + kick, -2); ctx.quadraticCurveTo(32 + kick, -14, 16 + kick, -18); ctx.quadraticCurveTo(22 + kick, -8, 20 + kick, -2); ctx.closePath(); ctx.fill(); ctx.stroke();
-        return true;
-      case 'magma_bore_drill':
-        ctx.fillStyle = '#b45309'; ctx.fillRect(-4 + kick, -7, 14, 14); ctx.strokeRect(-4 + kick, -7, 14, 14);
-        ctx.fillStyle = '#f97316'; ctx.beginPath(); ctx.moveTo(10 + kick, -7.5); ctx.lineTo(34 + kick, 0); ctx.lineTo(10 + kick, 7.5); ctx.closePath(); ctx.fill(); ctx.stroke();
-        return true;
-      case 'seismic_fault_hammer':
-        ctx.fillStyle = '#78350f'; ctx.fillRect(-2 + kick, -2.5, 22, 5);
+      case 'forge_hammer':
+        ctx.fillStyle = '#7c2d12'; ctx.fillRect(-4 + kick, -3, 28, 6);
         ctx.fillStyle = '#292524'; ctx.strokeStyle = '#f97316'; ctx.lineWidth = 2.4;
-        ctx.fillRect(16 + kick, -13, 14, 26); ctx.strokeRect(16 + kick, -13, 14, 26);
+        ctx.fillRect(18 + kick, -14, 15, 28); ctx.strokeRect(18 + kick, -14, 15, 28);
+        ctx.strokeStyle = '#fef08a'; ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.moveTo(21 + kick, -8); ctx.lineTo(29 + kick, 0); ctx.lineTo(21 + kick, 9); ctx.stroke();
+        return true;
+      case 'anvil_rail_bellows':
+        ctx.fillStyle = '#78350f'; ctx.fillRect(-4 + kick, -8, 12, 16);
+        ctx.fillStyle = '#44403c'; ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 2;
+        ctx.fillRect(6 + kick, -8, 22, 16); ctx.strokeRect(6 + kick, -8, 22, 16);
+        ctx.fillStyle = '#f97316'; ctx.fillRect(11 + kick, -4, 11, 8);
+        ctx.fillStyle = '#292524'; ctx.fillRect(28 + kick, -7, 10, 4); ctx.fillRect(28 + kick, 3, 10, 4);
+        return true;
+      case 'spore_mortar':
+        ctx.fillStyle = '#134e4a'; ctx.strokeStyle = '#042f2e'; ctx.lineWidth = 2.2;
+        ctx.fillRect(-2 + kick, -8, 24, 16); ctx.strokeRect(-2 + kick, -8, 24, 16);
+        ctx.fillStyle = '#fb7185'; ctx.beginPath(); ctx.arc(24 + kick, 0, 8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#fde68a'; ctx.beginPath(); ctx.arc(25 + kick, -3, 2.2, 0, Math.PI * 2); ctx.fill();
+        return true;
+      case 'mycelium_whip':
+        ctx.fillStyle = '#78350f'; ctx.fillRect(-10 + kick, -3, 10, 6);
+        ctx.strokeStyle = '#14b8a6'; ctx.lineWidth = 4.2;
+        ctx.beginPath(); ctx.moveTo(0 + kick, 0); ctx.bezierCurveTo(10 + kick, -9, 22 + kick, 9, 34 + kick, 0); ctx.stroke();
+        ctx.fillStyle = '#fb7185'; ctx.beginPath(); ctx.arc(34 + kick, 0, 4, 0, Math.PI * 2); ctx.fill();
         return true;
     }
     return false;
@@ -14350,95 +14251,1373 @@ export class MelonCatEngine {
         ctx.lineWidth = 2;
         ctx.fillRect(-6, -12, 12, 24); ctx.strokeRect(-6, -12, 12, 24);
         return true;
-      case 'coil_rail_lance':
+      case 'skull_of_the_undead':
         ctx.rotate(velAng);
-        ctx.fillStyle = '#e0f2fe';
-        ctx.strokeStyle = '#38bdf8';
-        ctx.lineWidth = 2.5;
-        ctx.fillRect(-16, -3.5, 32, 7); ctx.strokeRect(-16, -3.5, 32, 7);
+        ctx.fillStyle = '#9cf6d9'; ctx.strokeStyle = '#3ee89b'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.ellipse(0, 0, 8.5, 5, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#161a1e'; ctx.beginPath(); ctx.arc(2.5, -1.5, 1.4, 0, Math.PI * 2); ctx.arc(2.5, 1.5, 1.4, 0, Math.PI * 2); ctx.fill();
         return true;
-      case 'scrap_vortex_disc':
-      case 'pizza_cutter':
-        ctx.rotate(t * 18);
-        ctx.fillStyle = id === 'pizza_cutter' ? '#ef4444' : '#7dd3fc';
-        ctx.strokeStyle = '#18181b';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        for (let k = 0; k < 12; k++) {
-          const r = k % 2 === 0 ? pr.radius + 4 : pr.radius - 2;
-          const a = (Math.PI * 2 * k) / 12;
-          if (k === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
-          else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
-        }
-        ctx.closePath(); ctx.fill(); ctx.stroke();
-        return true;
-      case 'shuriken_flock':
-        ctx.rotate(t * 20);
-        ctx.fillStyle = '#fff1f2';
-        ctx.strokeStyle = '#e11d48';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        for (let k = 0; k < 8; k++) {
-          const r = k % 2 === 0 ? 11 : 3.5;
-          const a = (Math.PI * 2 * k) / 8;
-          if (k === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
-          else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
-        }
-        ctx.closePath(); ctx.fill(); ctx.stroke();
-        return true;
-      case 'paper_crane_swarm':
+      case 'quill_of_comets':
         ctx.rotate(velAng);
-        const flap = Math.sin(t * 22) * 5;
-        ctx.fillStyle = '#fda4af';
-        ctx.strokeStyle = '#9f1239';
-        ctx.lineWidth = 1.8;
-        ctx.beginPath(); ctx.moveTo(12, 0); ctx.lineTo(-8, -10 + flap); ctx.lineTo(-4, 0); ctx.lineTo(-8, 10 - flap); ctx.closePath(); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#38bdf8'; ctx.strokeStyle = '#fef08a'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(15, 0); ctx.lineTo(-10, -5); ctx.lineTo(-4, 0); ctx.lineTo(-10, 5); ctx.closePath(); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(4, 0, 2.5, 0, Math.PI * 2); ctx.fill();
         return true;
-      case 'baguette_mortar':
-        ctx.rotate(t * 10);
-        ctx.fillStyle = '#d97706';
-        ctx.strokeStyle = '#78350f';
-        ctx.lineWidth = 2.2;
-        ctx.beginPath(); ctx.ellipse(0, 0, 15, 6.5, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      case 'astral_orrery':
+        ctx.rotate(t * 12);
+        ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 2.4;
+        ctx.beginPath(); ctx.ellipse(0, 0, 12, 5.5, 0, 0, Math.PI * 2); ctx.stroke();
+        ctx.fillStyle = '#38bdf8'; ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 1.8;
+        ctx.beginPath(); ctx.arc(0, 0, 7.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#fde047'; ctx.beginPath(); ctx.arc(11, 0, 2.5, 0, Math.PI * 2); ctx.fill();
         return true;
-      case 'broadside_cannon':
-        ctx.fillStyle = '#1e293b';
-        ctx.strokeStyle = '#fb923c';
-        ctx.lineWidth = 2.5;
-        ctx.beginPath(); ctx.arc(0, 0, 11, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-        ctx.fillStyle = '#fef08a';
-        ctx.beginPath(); ctx.arc(6, -10, 3.5, 0, Math.PI * 2); ctx.fill();
-        return true;
-      case 'harpoon_repeater':
+      case 'anvil_rail_bellows':
         ctx.rotate(velAng);
-        ctx.strokeStyle = '#fef3c7'; ctx.lineWidth = 1.6;
-        ctx.beginPath(); ctx.moveTo(-24, 0); ctx.lineTo(-8, 0); ctx.stroke();
-        ctx.fillStyle = '#e2e8f0'; ctx.strokeStyle = '#0f766e'; ctx.lineWidth = 2;
-        ctx.beginPath(); ctx.moveTo(14, 0); ctx.lineTo(-6, -5.5); ctx.lineTo(-2, 0); ctx.lineTo(-6, 5.5); ctx.closePath(); ctx.fill(); ctx.stroke();
-        return true;
-      case 'kraken_bell':
-        ctx.fillStyle = '#0f766e'; ctx.strokeStyle = '#c084fc'; ctx.lineWidth = 2.4;
-        ctx.beginPath(); ctx.arc(0, 0, 10, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-        return true;
-      case 'helios_beam_lance':
-        ctx.rotate(velAng);
-        ctx.fillStyle = '#ffffff'; ctx.strokeStyle = pr.color; ctx.lineWidth = 3.2;
+        ctx.fillStyle = '#fef08a'; ctx.strokeStyle = '#f97316'; ctx.lineWidth = 3;
         ctx.beginPath(); ctx.ellipse(0, 0, 16, 4.5, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
         return true;
-      case 'prism_chakram':
-        ctx.rotate(t * 16);
-        ctx.strokeStyle = '#7dd3fc'; ctx.lineWidth = 4;
-        ctx.beginPath(); ctx.arc(0, 0, 10, 0, Math.PI * 2); ctx.stroke();
-        ctx.strokeStyle = '#f472b6'; ctx.lineWidth = 2.2;
-        ctx.beginPath(); ctx.moveTo(-11, 0); ctx.lineTo(0, -11); ctx.lineTo(11, 0); ctx.lineTo(0, 11); ctx.closePath(); ctx.stroke();
-        return true;
-      case 'vinyl_disc_launcher':
-        ctx.rotate(t * 18);
-        ctx.fillStyle = '#1e1b4b'; ctx.strokeStyle = '#e879f9'; ctx.lineWidth = 2.2;
-        ctx.beginPath(); ctx.arc(0, 0, 10.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-        ctx.fillStyle = '#38bdf8'; ctx.beginPath(); ctx.arc(0, 0, 3.8, 0, Math.PI * 2); ctx.fill();
+      case 'spore_mortar':
+        ctx.rotate(t * 9);
+        ctx.fillStyle = '#fb7185'; ctx.strokeStyle = '#042f2e'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(0, 0, 10, Math.PI, Math.PI * 2); ctx.closePath(); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#fde68a'; ctx.fillRect(-3.5, 0, 7, 6);
+        ctx.fillStyle = '#5eead4'; ctx.beginPath(); ctx.arc(-4, -4, 2, 0, Math.PI * 2); ctx.arc(3, -5, 1.8, 0, Math.PI * 2); ctx.fill();
         return true;
     }
     return false;
+  }
+
+  // =========================================================================
+  // FOUR-REALM EXPANSION: Dash Abilities, Summons, Weapons, Statuses & Combos
+  // =========================================================================
+
+  private triggerRealmDashAbility(
+    p: PlayerState,
+    ability: 'page_fold' | 'bellows_puff' | 'puff_hop',
+    dx: number,
+    dy: number,
+    cdScale: number,
+    baseDmg: number
+  ) {
+    soundEngine.playDodge();
+    switch (ability) {
+      case 'page_fold': {
+        p.dashCooldown = Math.max(0.3, 3.2 / cdScale);
+        p.dashCooldownTimer = p.dashCooldown;
+        p.dashActiveTimer = 0.22;
+        p.dashDirX = dx;
+        p.dashDirY = dy;
+        p.invulnTimer = Math.max(p.invulnTimer, 0.34);
+        const r = 135 + (p.stats.starlight ?? 0) * 0.8;
+        this.spawnRing(p.x, p.y, r, '#7dd3fc');
+        this.spawnText(p.x, p.y - 36, 'PAGE FOLD!', '#fef08a', 14);
+        if (this.lobby.mode === 'vs') {
+          for (const opp of this.players) {
+            if (!opp.alive || opp.vsTeam === p.vsTeam) continue;
+            if (Math.hypot(opp.x - p.x, opp.y - p.y) <= r) {
+              this.applyStarMarkedToPlayer(opp, 6.5, p.slot);
+              this.checkPlayerStatusReactions(opp, p.slot);
+            }
+          }
+        } else {
+          for (const e of [...this.enemies]) {
+            const d = Math.hypot(e.x - p.x, e.y - p.y);
+            if (d <= r + e.radius) {
+              this.applyStarMarkedToEnemy(e, 7.0 + (p.stats.starlight ?? 0) * 0.06, p.slot);
+              if (e.kind !== 'boss' && d > 16) {
+                e.vx += ((p.x - e.x) / d) * 240;
+                e.vy += ((p.y - e.y) / d) * 240;
+              }
+            }
+          }
+        }
+        break;
+      }
+      case 'bellows_puff': {
+        p.dashCooldown = Math.max(0.35, 3.5 / cdScale);
+        p.dashCooldownTimer = p.dashCooldown;
+        p.dashActiveTimer = 0.22;
+        p.dashDirX = dx;
+        p.dashDirY = dy;
+        p.invulnTimer = Math.max(p.invulnTimer, 0.28);
+        const r = 130 + (p.stats.temper ?? 0) * 0.6;
+        this.spawnRing(p.x, p.y, r, '#f97316');
+        this.spawnText(p.x, p.y - 36, 'BELLOWS PUFF!', '#fdba74', 14);
+        if (this.lobby.mode === 'vs') {
+          for (const opp of this.players) {
+            if (!opp.alive || opp.vsTeam === p.vsTeam) continue;
+            if (Math.hypot(opp.x - p.x, opp.y - p.y) <= r) {
+              this.applySlaggedToPlayer(opp, 6.0, p.slot);
+              this.damageOpponentPlayer(p, opp, Math.round(baseDmg * 0.7), p.x, p.y, 0);
+            }
+          }
+        } else {
+          for (const e of [...this.enemies]) {
+            if (Math.hypot(e.x - p.x, e.y - p.y) <= r + e.radius) {
+              this.applySlaggedToEnemy(e, 6.0 + (p.stats.temper ?? 0) * 0.05, p.slot);
+              this.damageEnemy(e, Math.round(baseDmg * 0.75), false, Math.atan2(e.y - p.y, e.x - p.x), 260, p.slot, 0, false);
+            }
+          }
+        }
+        break;
+      }
+      case 'puff_hop': {
+        p.dashCooldown = Math.max(0.35, 3.4 / cdScale);
+        p.dashCooldownTimer = p.dashCooldown;
+        p.dashActiveTimer = 0.26;
+        p.dashDirX = dx;
+        p.dashDirY = dy;
+        p.invulnTimer = Math.max(p.invulnTimer, 0.34);
+        const r = 120 + (p.stats.mycelium ?? 0) * 0.7;
+        this.spawnRing(p.x, p.y, r, '#2dd4bf');
+        this.spawnText(p.x, p.y - 36, 'PUFF HOP!', '#99f6e4', 14);
+        this.spawnRealmSummon(p, 'mushroom_turret', p.x, p.y, 1);
+        if (this.lobby.mode === 'vs') {
+          for (const opp of this.players) {
+            if (!opp.alive || opp.vsTeam === p.vsTeam) continue;
+            if (Math.hypot(opp.x - p.x, opp.y - p.y) <= r) {
+              this.applySporedToPlayer(opp, 6.0, p.slot);
+              this.checkPlayerStatusReactions(opp, p.slot);
+            }
+          }
+        } else {
+          for (const e of [...this.enemies]) {
+            if (Math.hypot(e.x - p.x, e.y - p.y) <= r + e.radius) {
+              this.applySporedToEnemy(e, 6.0 + (p.stats.mycelium ?? 0) * 0.06, p.slot);
+            }
+          }
+        }
+        break;
+      }
+    }
+  }
+
+  private getRealmSummonCap(p: PlayerState, group: 'undead' | 'fungal'): number {
+    if (group === 'undead') {
+      if (this.lobby.mode === 'vs') return 5;
+      return getNecroSummonCap(p.stats.soulbound ?? 0, p.itemCounts['bone_flute'] ?? 0);
+    }
+    return Math.min(8, 3 + Math.floor((p.stats.mycelium ?? 0) / 18));
+  }
+
+  private spawnNecroSummon(
+    p: PlayerState,
+    kind: 'spectral_ghost' | 'skeleton_warrior',
+    lv: 1 | 2 | 3 | 4 | 5 | 6,
+    x: number,
+    y: number
+  ) {
+    const cap = this.getRealmSummonCap(p, 'undead');
+    const sameGroup = this.realmSummons.filter(
+      (s) => s.ownerSlot === p.slot && s.kind !== 'mushroom_turret'
+    );
+    if (sameGroup.length >= cap) {
+      sameGroup.sort((a, b) => a.life - b.life);
+      const oldest = sameGroup[0];
+      const idx = this.realmSummons.indexOf(oldest);
+      if (idx !== -1) this.realmSummons.splice(idx, 1);
+    }
+
+    const sb = p.stats.soulbound ?? 0;
+    const grimoire = p.itemCounts['sepulcher_grimoire'] ?? 0;
+    const crown = p.itemCounts['crown_of_hollow_kings'] ?? 0;
+    const fingerbone = p.itemCounts['mossy_fingerbone'] ?? 0;
+    const lanternOil = p.itemCounts['lantern_oil'] ?? 0;
+    const shroud = p.itemCounts['tattered_burial_shroud'] ?? 0;
+
+    const lvMult = 1 + (lv - 1) * 0.48 + grimoire * 0.12 + crown * 0.22;
+    const isGhost = kind === 'spectral_ghost';
+    const baseHp = isGhost ? 58 + lv * 26 : 96 + lv * 38;
+    const baseDmg = isGhost ? 13 + lv * 6 : 16 + lv * 7;
+    const hp = Math.round(baseHp * lvMult + sb * 1.8 + shroud * 28);
+    // Heavy 45% damage nerf (0.55x) across all Necromancer summon levels & abilities
+    const dmg = Math.max(
+      2,
+      Math.round(
+        (baseDmg + this.wave * 2.1 + sb * 0.55) *
+          lvMult *
+          (1 + fingerbone * 0.1 + lanternOil * (isGhost ? 0.12 : 0)) *
+          GLOBAL_PLAYER_DMG_MULT *
+          0.55
+      )
+    );
+    const radius = isGhost ? 11 + lv * 3.4 : 12 + lv * 3.6;
+    const maxLife = 16 + lv * 2.6 + shroud * 4;
+    const pos = this.clampToArena(x, y, radius + 8);
+    const tier: WeaponTier = (Math.min(4, Math.max(1, lv)) as WeaponTier);
+
+    this.realmSummons.push({
+      id: this.nextRealmSummonId++,
+      kind,
+      ownerSlot: p.slot,
+      tier,
+      necroFamily: isGhost ? 'skull' : 'scythe',
+      evolutionLv: lv,
+      shriekTimer: 2.8,
+      leapTimer: 2.2,
+      x: pos.x,
+      y: pos.y,
+      vx: 0,
+      vy: 0,
+      radius,
+      hp,
+      maxHp: hp,
+      damage: dmg,
+      range: isGhost ? 245 + lv * 22 : 42 + lv * 6,
+      life: maxLife,
+      maxLife,
+      attackTimer: 0.25,
+      attackCooldown: isGhost ? Math.max(0.45, 0.92 - lv * 0.08) : Math.max(0.38, 0.78 - lv * 0.07),
+      angle: 0,
+      phaseOffset: Math.random() * Math.PI * 2,
+    });
+    soundEngine.playSummonRise();
+    this.spawnRing(pos.x, pos.y, 26 + lv * 6, isGhost ? '#3ee89b' : '#c9c2b2');
+    for (let k = 0; k < 6 + lv * 2; k++) {
+      const a = Math.random() * Math.PI * 2;
+      this.particles.push({
+        x: pos.x, y: pos.y,
+        vx: Math.cos(a) * randRange(30, 85), vy: Math.sin(a) * randRange(30, 85) - 24,
+        size: randRange(3, 6), color: isGhost ? '#9cf6d9' : '#c9c2b2', life: 0.48, maxLife: 0.48, shape: 'circle',
+      });
+    }
+  }
+
+  private spawnRealmSummon(
+    p: PlayerState,
+    kind: RealmSummon['kind'],
+    x: number,
+    y: number,
+    tier: WeaponTier
+  ) {
+    if (kind === 'spectral_ghost' || kind === 'skeleton_warrior') {
+      const lv = Math.min(5, Math.max(1, tier)) as 1 | 2 | 3 | 4 | 5;
+      this.spawnNecroSummon(p, kind, lv, x, y);
+      return;
+    }
+    const cap = this.getRealmSummonCap(p, 'fungal');
+    const sameGroup = this.realmSummons.filter(
+      (s) => s.ownerSlot === p.slot && s.kind === 'mushroom_turret'
+    );
+    if (sameGroup.length >= cap) {
+      sameGroup.sort((a, b) => a.life - b.life);
+      const oldest = sameGroup[0];
+      const idx = this.realmSummons.indexOf(oldest);
+      if (idx !== -1) this.realmSummons.splice(idx, 1);
+    }
+    const stat = p.stats.mycelium ?? 0;
+    const tierMult = 1 + (tier - 1) * 0.42;
+    const pos = this.clampToArena(x, y, 22);
+    this.realmSummons.push({
+      id: this.nextRealmSummonId++,
+      kind: 'mushroom_turret',
+      ownerSlot: p.slot,
+      tier,
+      x: pos.x,
+      y: pos.y,
+      vx: 0,
+      vy: 0,
+      radius: 15,
+      hp: Math.round(75 * tierMult + stat * 1.4),
+      maxHp: Math.round(75 * tierMult + stat * 1.4),
+      damage: Math.round((12 + this.wave * 1.8 + stat * 0.45) * tierMult * GLOBAL_PLAYER_DMG_MULT),
+      range: 210 + stat * 0.8,
+      life: 14,
+      maxLife: 14,
+      attackTimer: 0.25,
+      attackCooldown: 1.15,
+      angle: 0,
+      phaseOffset: Math.random() * Math.PI * 2,
+    });
+    soundEngine.playSummonRise();
+    this.spawnRing(pos.x, pos.y, 28, '#2dd4bf');
+  }
+
+  private fireRealmWeapon(
+    p: PlayerState,
+    w: OwnedWeapon,
+    def: (typeof WEAPONS)[number],
+    wx: number,
+    wy: number,
+    target: { x: number; y: number; radius: number; enemy?: Enemy; player?: PlayerState },
+    angle: number,
+    baseDmg: number,
+    isCrit: boolean,
+    knockback: number,
+    eff: ReturnType<typeof getEffectiveWeaponStats>
+  ) {
+    w.recoil = 6;
+    if (def.id === 'skull_of_the_undead') {
+      // Green-smoke life-drain tether from target enemy/rival straight into the skull jaw!
+      const hearts = p.itemCounts['withered_heart'] ?? 0;
+      const lantern = p.itemCounts['lantern_oil'] ?? 0;
+      const drainDmg = Math.round(baseDmg * (1 + lantern * 0.14));
+      soundEngine.playSignatureAbility('soul_drain');
+      this.soulDrainTethers.push({
+        fromX: target.x,
+        fromY: target.y,
+        toX: wx,
+        toY: wy,
+        targetEnemyId: target.enemy?.id,
+        targetPlayerSlot: target.player?.slot,
+        life: 0.65,
+        maxLife: 0.65,
+        color: '#3ee89b',
+        isBoss: false,
+        seed: Math.random() * 100,
+      });
+      if (target.enemy) {
+        const e = target.enemy;
+        e.witherTimer = Math.max(e.witherTimer ?? 0, 2.8);
+        e.witherAmount = Math.min(1, (e.witherAmount ?? 0) + 0.24);
+        e.witherSourceSlot = p.slot;
+        this.damageEnemy(e, drainDmg, isCrit, angle, knockback * 0.4, p.slot, 0, true);
+        if (Math.random() < 0.35 + hearts * 0.18) {
+          this.healPlayer(p, 1 + Math.floor(hearts * 0.8), false);
+        }
+        // Subtle green smoke puff rising from withered victim
+        for (let k = 0; k < 4; k++) {
+          this.particles.push({
+            x: e.x + randRange(-e.radius * 0.5, e.radius * 0.5),
+            y: e.y + randRange(-e.radius * 0.4, e.radius * 0.2),
+            vx: randRange(-18, 18),
+            vy: randRange(-55, -24),
+            size: randRange(3.5, 6.5),
+            color: k % 2 === 0 ? '#3ee89b' : '#9cf6d9',
+            life: 0.48,
+            maxLife: 0.48,
+            shape: 'circle',
+          });
+        }
+        // Chain bonus secondary wither tether at higher tiers!
+        if (w.tier >= 3) {
+          const extra = this.enemies.find(
+            (ot) => ot.hp > 0 && ot.id !== e.id && Math.hypot(ot.x - e.x, ot.y - e.y) <= 175
+          );
+          if (extra) {
+            extra.witherTimer = Math.max(extra.witherTimer ?? 0, 2.4);
+            extra.witherAmount = Math.min(1, (extra.witherAmount ?? 0) + 0.18);
+            extra.witherSourceSlot = p.slot;
+            this.damageEnemy(extra, Math.round(drainDmg * 0.65), false, 0, 0, p.slot, 0, true);
+            this.soulDrainTethers.push({
+              fromX: extra.x, fromY: extra.y, toX: wx, toY: wy,
+              targetEnemyId: extra.id, life: 0.55, maxLife: 0.55, color: '#3ee89b', seed: Math.random() * 100,
+            });
+          }
+        }
+      } else if (target.player) {
+        const opp = target.player;
+        opp.witherTimer = Math.max(opp.witherTimer ?? 0, 2.4);
+        opp.witherAmount = Math.min(1, (opp.witherAmount ?? 0) + 0.22);
+        this.damageOpponentPlayer(p, opp, Math.max(4, Math.round(drainDmg * 0.72)), wx, wy, 0);
+        if (Math.random() < 0.35 + hearts * 0.18) {
+          this.healPlayer(p, 1 + hearts, false);
+        }
+      }
+      // Also fire a quick spectral smoke orb so hit feedback feels snappy at all ranges
+      this.projectiles.push({
+        fromPlayer: true, ownerSlot: p.slot, fromEngineering: true,
+        x: wx + Math.cos(angle) * 14, y: wy + Math.sin(angle) * 14,
+        vx: Math.cos(angle) * 520, vy: Math.sin(angle) * 520,
+        radius: 7.5, damage: Math.max(2, Math.round(drainDmg * 0.4)), life: 0.55,
+        color: '#3ee89b', accent: '#9cf6d9', knockback: 25, bounces: 0, pierce: 0,
+        aoeRadius: 0, chillDuration: 0, homing: true, crit: false, hitIds: new Set(), weaponId: def.id, weaponTier: w.tier,
+      });
+    } else if (def.id === 'quill_of_comets') {
+      soundEngine.playShoot(false);
+      const speed = def.projectileSpeed ?? 780;
+      this.projectiles.push({
+        fromPlayer: true, ownerSlot: p.slot,
+        x: wx + Math.cos(angle) * 16, y: wy + Math.sin(angle) * 16,
+        vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
+        radius: 8.5, damage: baseDmg, life: def.range / speed + 0.35,
+        color: '#38bdf8', accent: '#fef08a', knockback, bounces: 0, pierce: eff.pierce + 2,
+        aoeRadius: 0, chillDuration: 0, crit: isCrit, hitIds: new Set(), weaponId: def.id, weaponTier: w.tier,
+      });
+    } else if (def.id === 'astral_orrery') {
+      soundEngine.playShoot(false);
+      const speed = def.projectileSpeed ?? 560;
+      this.projectiles.push({
+        fromPlayer: true, ownerSlot: p.slot,
+        x: wx + Math.cos(angle) * 14, y: wy + Math.sin(angle) * 14,
+        vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
+        radius: 11, damage: baseDmg, life: 1.85,
+        color: '#38bdf8', accent: '#fbbf24', knockback, bounces: eff.bounces + 3, pierce: 0,
+        aoeRadius: 34, chillDuration: 0, crit: isCrit, hitIds: new Set(), weaponId: def.id, weaponTier: w.tier,
+      });
+    } else if (def.id === 'anvil_rail_bellows') {
+      soundEngine.playShoot(true);
+      this.screenShake = Math.max(this.screenShake, 4);
+      const speed = def.projectileSpeed ?? 940;
+      this.projectiles.push({
+        fromPlayer: true, ownerSlot: p.slot,
+        x: wx + Math.cos(angle) * 20, y: wy + Math.sin(angle) * 20,
+        vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
+        radius: 9.5, damage: baseDmg, life: def.range / speed + 0.2,
+        color: '#f97316', accent: '#fef08a', knockback: knockback * 1.45, bounces: 0, pierce: eff.pierce + 3,
+        aoeRadius: 38, chillDuration: 0, crit: isCrit, hitIds: new Set(), weaponId: def.id, weaponTier: w.tier,
+      });
+    } else if (def.id === 'spore_mortar') {
+      soundEngine.playShoot(true);
+      const speed = def.projectileSpeed ?? 440;
+      this.projectiles.push({
+        fromPlayer: true, ownerSlot: p.slot, fromEngineering: true,
+        x: wx + Math.cos(angle) * 14, y: wy + Math.sin(angle) * 14,
+        vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
+        radius: 11, damage: baseDmg, life: Math.min(1.0, Math.hypot(target.x - wx, target.y - wy) / speed + 0.12),
+        color: '#fb7185', accent: '#2dd4bf', knockback, bounces: 0, pierce: 0,
+        aoeRadius: 72 + (p.stats.mycelium ?? 0) * 0.65, chillDuration: 0, crit: isCrit, hitIds: new Set(), weaponId: def.id, weaponTier: w.tier,
+      });
+      this.spawnRealmSummon(p, 'mushroom_turret', target.x, target.y, w.tier);
+    }
+  }
+
+  private applyRealmProjectileStatusEnemy(pr: Projectile, e: Enemy) {
+    if (pr.ownerSlot === -1) return;
+    const owner = this.players[pr.ownerSlot];
+    if (!owner) return;
+    switch (pr.weaponId) {
+      case 'skull_of_the_undead':
+        e.witherTimer = Math.max(e.witherTimer ?? 0, 2.5);
+        e.witherAmount = Math.min(1, (e.witherAmount ?? 0) + 0.16);
+        e.witherSourceSlot = pr.ownerSlot;
+        break;
+      case 'quill_of_comets':
+      case 'astral_orrery':
+        this.applyStarMarkedToEnemy(e, 7.0 + (owner.stats.starlight ?? 0) * 0.06, pr.ownerSlot);
+        break;
+      case 'anvil_rail_bellows':
+        this.applySlaggedToEnemy(e, 6.0 + (owner.stats.temper ?? 0) * 0.05, pr.ownerSlot);
+        break;
+      case 'spore_mortar':
+        this.applySporedToEnemy(e, 6.5 + (owner.stats.mycelium ?? 0) * 0.06, pr.ownerSlot);
+        break;
+    }
+  }
+
+  private applyRealmProjectileStatusVs(pr: Projectile, opp: PlayerState, owner: PlayerState) {
+    switch (pr.weaponId) {
+      case 'skull_of_the_undead':
+        opp.witherTimer = Math.max(opp.witherTimer ?? 0, 2.2);
+        opp.witherAmount = Math.min(1, (opp.witherAmount ?? 0) + 0.14);
+        break;
+      case 'quill_of_comets':
+      case 'astral_orrery':
+        this.applyStarMarkedToPlayer(opp, 6.5, owner.slot);
+        break;
+      case 'anvil_rail_bellows':
+        this.applySlaggedToPlayer(opp, 6.0, owner.slot);
+        break;
+      case 'spore_mortar':
+        this.applySporedToPlayer(opp, 6.0, owner.slot);
+        break;
+    }
+  }
+
+  private applyCursedToEnemy(e: Enemy, dur: number, slot: PlayerSlotIndex) {
+    e.cursedTimer = Math.max(e.cursedTimer ?? 0, dur);
+    e.cursedOwnerSlot = slot;
+    this.checkEnemyStatusReactions(e, slot);
+  }
+  private applyStarMarkedToEnemy(e: Enemy, dur: number, slot: PlayerSlotIndex) {
+    e.starMarkedTimer = Math.max(e.starMarkedTimer ?? 0, dur);
+    e.starMarkedOwnerSlot = slot;
+    this.checkEnemyStatusReactions(e, slot);
+  }
+  private applySlaggedToEnemy(e: Enemy, dur: number, slot: PlayerSlotIndex) {
+    e.slaggedTimer = Math.max(e.slaggedTimer ?? 0, dur);
+    e.slaggedOwnerSlot = slot;
+    this.checkEnemyStatusReactions(e, slot);
+  }
+  private applySporedToEnemy(e: Enemy, dur: number, slot: PlayerSlotIndex) {
+    e.sporedTimer = Math.max(e.sporedTimer ?? 0, dur);
+    e.sporedOwnerSlot = slot;
+    this.checkEnemyStatusReactions(e, slot);
+  }
+
+  private applyCursedToPlayer(target: PlayerState, dur: number, slot: PlayerSlotIndex) {
+    target.cursedTimer = Math.max(target.cursedTimer ?? 0, dur);
+    target.cursedOwnerSlot = slot;
+    this.checkPlayerStatusReactions(target, slot);
+  }
+  private applyStarMarkedToPlayer(target: PlayerState, dur: number, slot: PlayerSlotIndex) {
+    target.starMarkedTimer = Math.max(target.starMarkedTimer ?? 0, dur);
+    target.starMarkedOwnerSlot = slot;
+    this.checkPlayerStatusReactions(target, slot);
+  }
+  private applySlaggedToPlayer(target: PlayerState, dur: number, slot: PlayerSlotIndex) {
+    target.slaggedTimer = Math.max(target.slaggedTimer ?? 0, dur);
+    target.slaggedOwnerSlot = slot;
+    this.checkPlayerStatusReactions(target, slot);
+  }
+  private applySporedToPlayer(target: PlayerState, dur: number, slot: PlayerSlotIndex) {
+    target.sporedTimer = Math.max(target.sporedTimer ?? 0, dur);
+    target.sporedOwnerSlot = slot;
+    this.checkPlayerStatusReactions(target, slot);
+  }
+
+  private checkEnemyStatusReactions(e: Enemy, triggerSlot: PlayerSlotIndex) {
+    if (e.hp <= 0 || (e.reactionCooldown ?? 0) > 0) return;
+    const owner = this.players[triggerSlot];
+    const hasCursed = (e.cursedTimer ?? 0) > 0;
+    const hasStar = (e.starMarkedTimer ?? 0) > 0;
+    const hasSlag = (e.slaggedTimer ?? 0) > 0;
+    const hasSpore = (e.sporedTimer ?? 0) > 0;
+    const hasBurn = e.burnTimer > 0 || (e.fueledTimer ?? 0) > 0;
+    const hasChill = e.chillTimer > 0;
+    const hasConfuse = (e.confusedTimer ?? 0) > 0;
+    const comboBase = Math.max(
+      24,
+      Math.round((34 + this.wave * 6 + ((owner?.stats.elementalDmg ?? 0) + (owner?.stats.soulbound ?? 0) * 0.4 + (owner?.stats.starlight ?? 0) * 0.4 + (owner?.stats.temper ?? 0) * 0.4 + (owner?.stats.mycelium ?? 0) * 0.4)) * GLOBAL_PLAYER_DMG_MULT)
+    );
+
+    const blast = (radius: number, color: string, label: string, dmgMult: number) => {
+      e.reactionCooldown = 0.4;
+      this.screenShake = Math.max(this.screenShake, 7);
+      this.spawnRing(e.x, e.y, radius, color);
+      this.spawnText(e.x, e.y - e.radius - 20, label, color, 14);
+      const dmg = Math.round(comboBase * dmgMult);
+      for (const ot of this.enemies) {
+        if (ot.hp > 0 && Math.hypot(ot.x - e.x, ot.y - e.y) <= radius + ot.radius) {
+          ot.hp -= dmg;
+          ot.hitFlash = 0.14;
+        }
+      }
+    };
+
+    if (hasSlag && hasBurn) {
+      e.slaggedTimer = 0;
+      e.fueledTimer = 0;
+      e.armorShred = Math.min(0.6, (e.armorShred ?? 0) + 0.15);
+      soundEngine.playReactionCombo('meltdown');
+      blast(130, '#fb923c', 'MELTDOWN!', 2.2);
+    } else if (hasSlag && hasChill) {
+      e.slaggedTimer = 0;
+      e.chillTimer = 0;
+      soundEngine.playReactionCombo('shatter');
+      blast(125, '#9cf2ff', 'THERMAL SHATTER!', 2.1);
+    } else if (hasSpore && hasBurn) {
+      e.sporedTimer = 0;
+      e.fueledTimer = 0;
+      soundEngine.playReactionCombo('detonate');
+      blast(140, '#fde047', 'SPORE DETONATION!', 2.0);
+    } else if (hasSpore && hasCursed) {
+      e.sporedTimer = 0;
+      e.cursedTimer = 0;
+      soundEngine.playReactionCombo('bloom');
+      blast(115, '#5eead4', 'NECRO-BLOOM!', 1.5);
+      if (owner) this.spawnRealmSummon(owner, Math.random() < 0.5 ? 'skeleton_warrior' : 'mushroom_turret', e.x, e.y, 2);
+    } else if (hasCursed && hasStar) {
+      e.cursedTimer = 0;
+      e.starMarkedTimer = 0;
+      soundEngine.playReactionCombo('soul_nova');
+      blast(110, '#c4b5fd', 'SOUL NOVA!', 1.7);
+      for (const ot of this.enemies) {
+        if (ot.id !== e.id && ot.hp > 0 && Math.hypot(ot.x - e.x, ot.y - e.y) <= 260) {
+          const a = Math.atan2(ot.y - e.y, ot.x - e.x);
+          this.projectiles.push({
+            fromPlayer: true, ownerSlot: triggerSlot,
+            x: e.x, y: e.y, vx: Math.cos(a) * 520, vy: Math.sin(a) * 520,
+            radius: 8, damage: Math.round(comboBase * 0.9), life: 1.2,
+            color: '#a78bfa', accent: '#fef08a', knockback: 60, bounces: 0, pierce: 0,
+            aoeRadius: 0, chillDuration: 0, homing: true, crit: true, hitIds: new Set(), weaponId: 'quill_of_comets',
+          });
+        }
+      }
+    } else if (hasStar && hasChill) {
+      e.starMarkedTimer = 0;
+      soundEngine.playReactionCombo('comet_hail');
+      e.chillTimer = Math.max(e.chillTimer, 4.0);
+      blast(130, '#7dd3fc', 'COMET HAIL!', 1.9);
+    } else if (hasCursed && hasBurn) {
+      e.cursedTimer = 0;
+      soundEngine.playReactionCombo('hellfire');
+      this.applyBurnToEnemy(e, 5.0, Math.max(8, Math.round(comboBase * 0.35)), triggerSlot, 1);
+      blast(120, '#f472b6', 'HELLFIRE WRAITH!', 1.8);
+      if (owner) this.spawnRealmSummon(owner, 'spectral_ghost', e.x, e.y, 2);
+    } else if (hasSpore && hasChill) {
+      e.sporedTimer = 0;
+      soundEngine.playReactionCombo('permafrost');
+      e.chillTimer = Math.max(e.chillTimer, 4.5);
+      blast(135, '#2dd4bf', 'PERMAFROST MOLD!', 1.6);
+    } else if (hasStar && hasSlag) {
+      e.starMarkedTimer = 0;
+      e.slaggedTimer = 0;
+      soundEngine.playReactionCombo('prism');
+      blast(135, '#fef08a', 'SUPERNOVA PRISM!', 2.3);
+      this.fireChainLightning(e.x, e.y, e, Math.round(comboBase * 1.1), 5, triggerSlot, '#7dd3fc', '#fbbf24');
+    } else if (hasStar && hasBurn) {
+      e.starMarkedTimer = 0;
+      soundEngine.playReactionCombo('solar');
+      blast(135, '#fde047', 'SOLAR FLARE!', 2.0);
+    } else if (hasSpore && hasSlag) {
+      e.sporedTimer = 0;
+      e.slaggedTimer = 0;
+      soundEngine.playReactionCombo('boiling');
+      blast(130, '#34d399', 'BOILING SPORE!', 1.9);
+    } else if (hasConfuse && (hasCursed || hasStar || hasSlag || hasSpore)) {
+      e.confusedTimer = 0;
+      soundEngine.playReactionCombo('mind_break');
+      blast(125, '#f472b6', 'MIND-BREAK PULSE!', 1.9);
+    }
+  }
+
+  private checkPlayerStatusReactions(target: PlayerState, triggerSlot: PlayerSlotIndex) {
+    if (this.lobby.mode !== 'vs' || !target.alive || (target.reactionCooldown ?? 0) > 0) return;
+    const owner = this.players[triggerSlot];
+    if (!owner) return;
+    const hasCursed = (target.cursedTimer ?? 0) > 0;
+    const hasStar = (target.starMarkedTimer ?? 0) > 0;
+    const hasSlag = (target.slaggedTimer ?? 0) > 0;
+    const hasSpore = (target.sporedTimer ?? 0) > 0;
+    const hasBurn = (target.burnTimer ?? 0) > 0 || (target.fueledTimer ?? 0) > 0;
+    let label = '';
+    let color = '#fef08a';
+    if (hasSlag && hasBurn) { label = 'MELTDOWN!'; color = '#fb923c'; target.slaggedTimer = 0; }
+    else if (hasSpore && hasBurn) { label = 'SPORE DETONATION!'; color = '#fde047'; target.sporedTimer = 0; }
+    else if (hasCursed && hasStar) { label = 'SOUL NOVA!'; color = '#c4b5fd'; target.cursedTimer = 0; target.starMarkedTimer = 0; }
+    else if (hasStar && hasSlag) { label = 'SUPERNOVA PRISM!'; color = '#fef08a'; target.starMarkedTimer = 0; target.slaggedTimer = 0; }
+    else if (hasSpore && hasCursed) { label = 'NECRO-BLOOM!'; color = '#5eead4'; target.sporedTimer = 0; target.cursedTimer = 0; }
+    if (!label) return;
+    target.reactionCooldown = 0.55;
+    this.spawnRing(target.x, target.y, 92, color);
+    this.spawnText(target.x, target.y - 40, label, color, 14);
+    soundEngine.playReactionCombo('prism');
+    this.damageOpponentPlayer(owner, target, Math.round(18 + this.wave * 3), target.x, target.y, 0);
+  }
+
+  private updateRealmSummons(dt: number) {
+    for (let i = this.realmSummons.length - 1; i >= 0; i--) {
+      const s = this.realmSummons[i];
+      const owner = this.players[s.ownerSlot];
+      s.life -= dt;
+      if (s.hitFlash && s.hitFlash > 0) s.hitFlash -= dt;
+      if (!owner || !owner.alive || s.life <= 0 || s.hp <= 0) {
+        // Sepulcher Grimoire & Censer of Echoes expiry soul detonation!
+        if (owner && s.kind !== 'mushroom_turret') {
+          const grim = owner.itemCounts['sepulcher_grimoire'] ?? 0;
+          const censer = owner.itemCounts['censer_of_echoes'] ?? 0;
+          if (grim > 0 || censer > 0) {
+            const rad = 78 + censer * 18;
+            this.spawnRing(s.x, s.y, rad, '#3ee89b');
+            for (const e of this.enemies) {
+              if (e.hp > 0 && Math.hypot(e.x - s.x, e.y - s.y) <= rad + e.radius) {
+                this.damageEnemy(e, Math.max(10, Math.round(s.damage * (1.2 + grim * 0.25))), false, 0, 110, owner.slot, 0, true);
+                this.applySoulBoundToEnemy(e, 3.2, owner.slot);
+              }
+            }
+          }
+        }
+        this.realmSummons.splice(i, 1);
+        continue;
+      }
+
+      // Check target priority: strongly prioritize Soul-Bound foes!
+      let tx: number | null = null;
+      let ty: number | null = null;
+      let targetEnemy: Enemy | null = null;
+      let targetPlayer: PlayerState | null = null;
+      let targetIsSoulBound = false;
+      let bestScore = Infinity;
+      const maxRangeSq = 680 * 680;
+      if (this.lobby.mode === 'vs') {
+        for (const opp of this.players) {
+          if (!opp.alive || opp.vsTeam === owner.vsTeam) continue;
+          const d2 = distSq(s.x, s.y, opp.x, opp.y);
+          if (d2 > maxRangeSq) continue;
+          const isSb = (opp.soulBoundTimer ?? 0) > 0;
+          const score = isSb ? d2 * 0.22 : d2;
+          if (score < bestScore) { bestScore = score; tx = opp.x; ty = opp.y; targetPlayer = opp; targetIsSoulBound = isSb; }
+        }
+      } else {
+        for (const e of this.enemies) {
+          if (e.hp <= 0) continue;
+          const d2 = distSq(s.x, s.y, e.x, e.y);
+          if (d2 > maxRangeSq) continue;
+          const isSb = (e.soulBoundTimer ?? 0) > 0;
+          const score = isSb ? d2 * 0.22 : d2;
+          if (score < bestScore) { bestScore = score; tx = e.x; ty = e.y; targetEnemy = e; targetIsSoulBound = isSb; }
+        }
+      }
+
+      // Soul-Bound enemies grant +20% attack speed to all summons!
+      s.attackTimer -= dt * (targetIsSoulBound ? 1.2 : 1);
+      if (s.shriekTimer !== undefined) s.shriekTimer -= dt;
+      if (s.leapTimer !== undefined) s.leapTimer -= dt;
+
+      if (s.kind === 'mushroom_turret') {
+        if (s.attackTimer <= 0) {
+          s.attackTimer = s.attackCooldown;
+          this.spawnRing(s.x, s.y, s.range * 0.48, '#2dd4bf');
+          if ((owner.itemCounts['elder_puffball'] ?? 0) > 0) {
+            for (const ally of this.players) {
+              if (ally.alive && ally.vsTeam === owner.vsTeam && Math.hypot(ally.x - s.x, ally.y - s.y) <= s.range * 0.85) {
+                this.healPlayer(ally, Math.max(2, Math.round(2 + (owner.stats.mycelium ?? 0) * 0.08)), false);
+              }
+            }
+          }
+          if (tx !== null && ty !== null) {
+            const a = Math.atan2(ty - s.y, tx - s.x);
+            this.projectiles.push({
+              fromPlayer: true, ownerSlot: s.ownerSlot, fromEngineering: true,
+              x: s.x, y: s.y - 6, vx: Math.cos(a) * 410, vy: Math.sin(a) * 410,
+              radius: 7.5, damage: s.damage, life: 0.9,
+              color: '#2dd4bf', accent: '#fb7185', knockback: 35, bounces: 0, pierce: 0,
+              aoeRadius: 28, chillDuration: 0, crit: false, hitIds: new Set(), weaponId: 'spore_mortar',
+            });
+          }
+        }
+        continue;
+      }
+
+      const lv = s.evolutionLv ?? 1;
+      const isGhost = s.kind === 'spectral_ghost';
+      const moveSpeed = isGhost ? 200 + lv * 14 : 165 + lv * 16;
+
+      if (tx !== null && ty !== null) {
+        const d = Math.hypot(tx - s.x, ty - s.y);
+        s.angle = Math.atan2(ty - s.y, tx - s.x);
+        const stopDist = isGhost ? Math.min(185, s.range * 0.72) : 28 + lv * 2;
+        if (d > stopDist) {
+          s.x += Math.cos(s.angle) * moveSpeed * dt;
+          s.y += Math.sin(s.angle) * moveSpeed * dt;
+        }
+
+        // Lv 3+ Ghost AoE Soul Shriek!
+        if (isGhost && lv >= 3 && (s.shriekTimer ?? 0) <= 0 && d <= 220) {
+          s.shriekTimer = Math.max(2.6, 4.4 - lv * 0.35);
+          const sr = 85 + lv * 18;
+          this.spawnRing(s.x, s.y, sr, '#3ee89b');
+          if (this.lobby.mode === 'vs') {
+            for (const opp of this.players) {
+              if (!opp.alive || opp.vsTeam === owner.vsTeam) continue;
+              if (Math.hypot(opp.x - s.x, opp.y - s.y) <= sr) {
+                this.damageOpponentPlayer(owner, opp, Math.max(4, Math.round(s.damage * 0.7)), s.x, s.y, 0);
+                this.applySoulBoundToPlayer(opp, 3.6, s.ownerSlot);
+              }
+            }
+          } else {
+            for (const e of [...this.enemies]) {
+              if (e.hp > 0 && Math.hypot(e.x - s.x, e.y - s.y) <= sr + e.radius) {
+                this.damageEnemy(e, Math.round(s.damage * (0.75 + lv * 0.08)), false, Math.atan2(e.y - s.y, e.x - s.x), 80, s.ownerSlot, 0, true);
+                this.applySoulBoundToEnemy(e, 3.5, s.ownerSlot);
+              }
+            }
+          }
+        }
+
+        // Lv 3+ Skeleton Warrior Leap Cleave!
+        if (!isGhost && lv >= 3 && (s.leapTimer ?? 0) <= 0 && d > 55 && d <= 175) {
+          s.leapTimer = Math.max(2.2, 3.8 - lv * 0.3);
+          s.x += Math.cos(s.angle) * (d - 22);
+          s.y += Math.sin(s.angle) * (d - 22);
+          const cr = 54 + lv * 10;
+          this.spawnRing(s.x, s.y, cr, '#c9c2b2');
+          if (this.lobby.mode === 'vs') {
+            if (targetPlayer && Math.hypot(targetPlayer.x - s.x, targetPlayer.y - s.y) <= cr) {
+              this.damageOpponentPlayer(owner, targetPlayer, Math.max(5, Math.round(s.damage * 0.9)), s.x, s.y, 0);
+            }
+          } else {
+            for (const e of [...this.enemies]) {
+              if (e.hp > 0 && Math.hypot(e.x - s.x, e.y - s.y) <= cr + e.radius) {
+                this.damageEnemy(e, Math.round(s.damage * 1.15), false, s.angle, 130, s.ownerSlot, 0, true);
+              }
+            }
+          }
+        }
+
+        if (s.attackTimer <= 0 && d <= s.range + 26) {
+          s.attackTimer = s.attackCooldown;
+          if (isGhost) {
+            const volley = lv >= 6 ? 4 : lv >= 5 ? 3 : lv >= 3 ? 2 : 1;
+            for (let v = 0; v < volley; v++) {
+              const spread = volley === 1 ? 0 : (v - (volley - 1) / 2) * 0.16;
+              const a = s.angle + spread;
+              this.projectiles.push({
+                fromPlayer: true, ownerSlot: s.ownerSlot, fromEngineering: true,
+                x: s.x, y: s.y, vx: Math.cos(a) * (490 + lv * 22), vy: Math.sin(a) * (490 + lv * 22),
+                radius: 5.5 + lv * 0.85, damage: s.damage, life: 0.95,
+                color: lv >= 6 ? '#d7ffef' : lv >= 4 ? '#9cf6d9' : '#3ee89b', accent: '#ffffff', knockback: 40, bounces: 0, pierce: lv >= 6 ? 2 : lv >= 4 ? 1 : 0,
+                aoeRadius: lv >= 6 ? 34 : lv >= 5 ? 26 : 0, chillDuration: 0, homing: lv >= 4, crit: false, hitIds: new Set(), weaponId: 'skull_of_the_undead',
+              });
+            }
+            if (targetIsSoulBound) {
+              s.hp = Math.min(s.maxHp, s.hp + Math.round(s.maxHp * 0.08));
+            }
+          } else if (targetEnemy) {
+            this.damageEnemy(targetEnemy, s.damage, lv >= 5 && Math.random() < (lv >= 6 ? 0.35 : 0.25), s.angle, 100 + lv * 14, s.ownerSlot, 0, true);
+            if (lv >= 4) {
+              // Cleave splash against nearby foes
+              for (const ot of this.enemies) {
+                if (ot.id !== targetEnemy.id && ot.hp > 0 && Math.hypot(ot.x - targetEnemy.x, ot.y - targetEnemy.y) <= (lv >= 6 ? 68 : 58) + lv * 7) {
+                  this.damageEnemy(ot, Math.round(s.damage * 0.6), false, s.angle, 65, s.ownerSlot, 0, true);
+                }
+              }
+            }
+            if (targetIsSoulBound) {
+              s.hp = Math.min(s.maxHp, s.hp + Math.round(s.maxHp * 0.12));
+            }
+          } else if (targetPlayer) {
+            this.damageOpponentPlayer(owner, targetPlayer, Math.max(4, Math.round(s.damage * 0.65)), s.x, s.y, 0);
+            if (targetIsSoulBound) {
+              s.hp = Math.min(s.maxHp, s.hp + Math.round(s.maxHp * 0.1));
+            }
+          }
+        }
+      } else {
+        const oa = this.runTimeSec * 1.45 + s.phaseOffset;
+        const ox = owner.x + Math.cos(oa) * (66 + lv * 6);
+        const oy = owner.y + Math.sin(oa) * (66 + lv * 6);
+        s.x += (ox - s.x) * Math.min(1, dt * 4.5);
+        s.y += (oy - s.y) * Math.min(1, dt * 4.5);
+      }
+      const cl = this.clampToArena(s.x, s.y, s.radius);
+      s.x = cl.x;
+      s.y = cl.y;
+    }
+  }
+
+  private drawRealmSummons(ctx: CanvasRenderingContext2D) {
+    const t = this.runTimeSec;
+    for (const s of this.realmSummons) {
+      const lv = s.evolutionLv ?? 1;
+      const isGhost = s.kind === 'spectral_ghost';
+      const bob = isGhost
+        ? Math.sin(t * 5.2 + s.phaseOffset) * (4 + lv)
+        : s.kind === 'mushroom_turret'
+          ? 0
+          : Math.abs(Math.sin(t * 7.5 + s.phaseOffset)) * (2.5 + lv * 0.4);
+      ctx.save();
+      ctx.translate(s.x, s.y - bob);
+      const visScale = s.kind === 'mushroom_turret' ? 1 : getNecroSummonScale(lv);
+      ctx.fillStyle = 'rgba(0,0,0,0.34)';
+      ctx.beginPath();
+      ctx.ellipse(
+        0,
+        (s.kind === 'mushroom_turret' ? s.radius * 0.7 : 13 * visScale) + bob,
+        (s.kind === 'mushroom_turret' ? s.radius * 0.85 : 13 * visScale),
+        s.kind === 'mushroom_turret' ? 5 : 4.2 + visScale * 2.1,
+        0,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+
+      if (s.kind === 'mushroom_turret') {
+        ctx.fillStyle = '#fde68a'; ctx.strokeStyle = '#042f2e'; ctx.lineWidth = 2;
+        ctx.fillRect(-5, 0, 10, 13); ctx.strokeRect(-5, 0, 10, 13);
+        const pulse = 1 + Math.sin(t * 5 + s.phaseOffset) * 0.08;
+        ctx.scale(pulse, pulse);
+        ctx.fillStyle = '#0f766e'; ctx.beginPath(); ctx.arc(0, 1, 14, Math.PI, Math.PI * 2); ctx.closePath(); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#fb7185'; ctx.beginPath(); ctx.arc(-5, -5, 2.8, 0, Math.PI * 2); ctx.arc(5, -4, 2.4, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#5eead4'; ctx.beginPath(); ctx.arc(0, -9, 2.2, 0, Math.PI * 2); ctx.fill();
+      } else if (isGhost) {
+        // 6 VISIBLY EVOLVING SPECTRAL GHOST FORMS (1.0x → 3.5x: Pale Wisp → Grave Phantom → Lantern Wraith → Banshee Matron → Dread Revenant → Arch-Lich Phantom)
+        ctx.scale(visScale, visScale);
+        // Spectral aura halo grows with mastery level
+        const gCol = lv >= 6 ? '#d7ffef' : lv >= 5 ? '#9cf6d9' : lv >= 3 ? '#3ee89b' : '#7ae5bc';
+        const aura = ctx.createRadialGradient(0, -2, 2, 0, -2, 18 + lv * 3.2);
+        aura.addColorStop(0, `rgba(156,246,217,${0.32 + lv * 0.05})`);
+        aura.addColorStop(1, 'rgba(62,232,155,0)');
+        ctx.fillStyle = aura;
+        ctx.beginPath(); ctx.arc(0, -2, 18 + lv * 3.2, 0, Math.PI * 2); ctx.fill();
+
+        // Lv 6 twin counter-rotating emerald soul-rings / Lv 5 single orbiting ring
+        if (lv >= 5) {
+          ctx.strokeStyle = lv >= 6 ? '#d7ffef' : '#9cf6d9';
+          ctx.lineWidth = lv >= 6 ? 1.8 : 2;
+          ctx.beginPath(); ctx.ellipse(0, -2, 22, 9, Math.sin(t * 2 + s.phaseOffset) * 0.35, 0, Math.PI * 2); ctx.stroke();
+        }
+        if (lv >= 6) {
+          ctx.strokeStyle = '#3ee89b';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath(); ctx.ellipse(0, -3, 25, 10, -Math.sin(t * 2.4 + s.phaseOffset) * 0.45 + Math.PI * 0.25, 0, Math.PI * 2); ctx.stroke();
+        }
+        if (lv >= 4) {
+          ctx.fillStyle = lv >= 6 ? 'rgba(20,38,34,0.68)' : 'rgba(46,52,56,0.55)';
+          ctx.beginPath();
+          ctx.moveTo(-14, -6); ctx.quadraticCurveTo(-24, 4, -18, 16); ctx.lineTo(18, 16); ctx.quadraticCurveTo(24, 4, 14, -6);
+          ctx.closePath(); ctx.fill();
+        }
+        // Lv 6 extra outer tattered veil layer
+        if (lv >= 6) {
+          ctx.fillStyle = 'rgba(62,232,155,0.22)';
+          ctx.beginPath();
+          ctx.moveTo(-16, -9); ctx.quadraticCurveTo(-29, 3, -23, 19); ctx.lineTo(0, 14); ctx.lineTo(23, 19); ctx.quadraticCurveTo(29, 3, 16, -9);
+          ctx.closePath(); ctx.fill();
+        }
+
+        // Translucent ragged shroud body
+        ctx.globalAlpha = 0.82 + Math.min(0.16, lv * 0.025);
+        ctx.fillStyle = lv >= 6 ? '#0f201c' : lv >= 5 ? '#1b2e28' : lv >= 4 ? '#243a35' : lv >= 3 ? '#2c4d44' : lv >= 2 ? '#59c99d' : '#9cf6d9';
+        ctx.strokeStyle = gCol;
+        ctx.lineWidth = lv >= 6 ? 2.1 : lv >= 4 ? 2.2 : 1.8;
+        ctx.beginPath();
+        ctx.arc(0, -4, 11, Math.PI, Math.PI * 2);
+        ctx.lineTo(12, 10); ctx.lineTo(7, 6); ctx.lineTo(2, 13 + Math.sin(t * 10 + s.phaseOffset) * 2);
+        ctx.lineTo(-3, 7); ctx.lineTo(-8, 12); ctx.lineTo(-12, 10);
+        ctx.closePath(); ctx.fill(); ctx.stroke();
+
+        // Lv 2+ shoulder mantle / Lv 3+ hanging brass soul lantern
+        if (lv >= 2) {
+          ctx.strokeStyle = lv >= 6 ? '#d7ffef' : '#c9c2b2'; ctx.lineWidth = 1.8;
+          ctx.beginPath(); ctx.arc(0, -3, 12, Math.PI * 1.15, Math.PI * 1.85); ctx.stroke();
+        }
+        if (lv >= 3) {
+          const lx = 13; const ly = 1 + Math.sin(t * 7 + s.phaseOffset) * 2;
+          ctx.fillStyle = '#3ee89b'; ctx.strokeStyle = '#c9c2b2'; ctx.lineWidth = 1.2;
+          ctx.beginPath(); ctx.arc(lx, ly, 3.8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        }
+        // Lv 4+ banshee crown / Lv 6 Arch-Lich jagged bone-and-jade halo crown
+        if (lv >= 4) {
+          ctx.fillStyle = lv >= 6 ? '#d7ffef' : '#c9c2b2';
+          ctx.beginPath();
+          ctx.moveTo(-7, -13); ctx.lineTo(-5, -20); ctx.lineTo(-2, -14);
+          ctx.lineTo(0, -23); ctx.lineTo(2, -14); ctx.lineTo(5, -20); ctx.lineTo(7, -13);
+          ctx.closePath(); ctx.fill();
+        }
+        if (lv >= 6) {
+          ctx.strokeStyle = '#3ee89b'; ctx.lineWidth = 1.4;
+          ctx.beginPath(); ctx.arc(0, -14, 13, Math.PI * 1.05, Math.PI * 1.95); ctx.stroke();
+          ctx.fillStyle = '#3ee89b';
+          ctx.beginPath(); ctx.arc(0, -25, 2.3, 0, Math.PI * 2); ctx.fill();
+        }
+        // Glowing eyes
+        ctx.fillStyle = lv >= 4 ? '#ffffff' : '#161a1e';
+        ctx.beginPath(); ctx.arc(-3.5, -5, 2.2, 0, Math.PI * 2); ctx.arc(3.5, -5, 2.2, 0, Math.PI * 2); ctx.fill();
+        if (lv >= 2) {
+          ctx.fillStyle = lv >= 6 ? '#d7ffef' : '#9cf6d9';
+          ctx.beginPath(); ctx.arc(-3.5, -5, 1.3, 0, Math.PI * 2); ctx.arc(3.5, -5, 1.3, 0, Math.PI * 2); ctx.fill();
+        }
+      } else {
+        // 6 VISIBLY EVOLVING SKELETON WARRIOR FORMS (1.0x → 3.5x: Risen Bone → Grave Soldier → Crypt Halberdier → Obsidian Knight → Bone Sovereign → Sepulcher Titan)
+        ctx.scale(visScale, visScale);
+        const facing = Math.cos(s.angle) < -0.1 ? -1 : 1;
+        ctx.scale(facing, 1);
+
+        // Lv 5 sovereign emerald mantle / Lv 6 towering dread cape / Lv 4 tattered obsidian cape
+        if (lv >= 4) {
+          ctx.fillStyle = lv >= 6 ? '#12181a' : lv >= 5 ? '#1b2024' : '#252d30';
+          ctx.strokeStyle = lv >= 5 ? '#3ee89b' : '#2e3438';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(-6, -2); ctx.lineTo(lv >= 6 ? -20 : -17, lv >= 6 ? 15 : 13); ctx.lineTo(-2, 10);
+          ctx.closePath(); ctx.fill(); ctx.stroke();
+        }
+
+        // Ribcage torso & iron/obsidian armor plate
+        ctx.fillStyle = lv >= 6 ? '#181e22' : lv >= 4 ? '#2e3438' : '#c9c2b2';
+        ctx.strokeStyle = lv >= 5 ? '#3ee89b' : '#161a1e';
+        ctx.lineWidth = 1.7;
+        ctx.fillRect(-6, 1, 12, 10); ctx.strokeRect(-6, 1, 12, 10);
+
+        // Lv 6 glowing emerald ribcage core & winged pauldrons
+        if (lv >= 6) {
+          ctx.fillStyle = '#3ee89b';
+          ctx.beginPath(); ctx.arc(0, 6, 3.1, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = '#d7ffef';
+          ctx.beginPath(); ctx.arc(0, 6, 1.4, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = '#252d30'; ctx.strokeStyle = '#3ee89b'; ctx.lineWidth = 1.2;
+          ctx.beginPath(); ctx.moveTo(-10, -2); ctx.lineTo(-5, -5); ctx.lineTo(-5, 3); ctx.closePath(); ctx.fill(); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(10, -2); ctx.lineTo(5, -5); ctx.lineTo(5, 3); ctx.closePath(); ctx.fill(); ctx.stroke();
+        }
+
+        // Lv 2+ Buckler / Kite Shield
+        if (lv >= 2) {
+          ctx.fillStyle = lv >= 4 ? '#1e2428' : '#4a5258';
+          ctx.strokeStyle = lv >= 5 ? '#3ee89b' : '#c9c2b2';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.roundRect(-13, -1, 7, 12, 2.5);
+          ctx.fill(); ctx.stroke();
+        }
+
+        // Skull head & jaw
+        ctx.fillStyle = lv >= 6 ? '#f2ede2' : lv >= 5 ? '#e7e2d5' : '#dcd5c7';
+        ctx.strokeStyle = lv >= 5 ? '#3ee89b' : '#161a1e';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath(); ctx.arc(0, -6, 8.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        // Eyes
+        ctx.fillStyle = lv >= 3 ? '#3ee89b' : '#161a1e';
+        ctx.beginPath(); ctx.arc(-2.6, -6.5, 1.9, 0, Math.PI * 2); ctx.arc(2.6, -6.5, 1.9, 0, Math.PI * 2); ctx.fill();
+        if (lv >= 6) {
+          ctx.fillStyle = '#d7ffef';
+          ctx.beginPath(); ctx.arc(-2.6, -6.5, 0.9, 0, Math.PI * 2); ctx.arc(2.6, -6.5, 0.9, 0, Math.PI * 2); ctx.fill();
+        }
+
+        // Lv 3+ Helm crest / Lv 5 Sovereign Horned Bone Crown / Lv 6 Twin-Horned Dread Crown
+        if (lv >= 3 && lv < 5) {
+          ctx.fillStyle = lv >= 4 ? '#2e3438' : '#525b61';
+          ctx.beginPath(); ctx.arc(0, -8, 8.6, Math.PI, Math.PI * 2); ctx.closePath(); ctx.fill(); ctx.stroke();
+        } else if (lv >= 5) {
+          ctx.fillStyle = lv >= 6 ? '#d7ffef' : '#3ee89b';
+          ctx.beginPath();
+          ctx.moveTo(-7, -11); ctx.lineTo(lv >= 6 ? -12 : -9, lv >= 6 ? -24 : -20); ctx.lineTo(-3, -13);
+          ctx.lineTo(0, lv >= 6 ? -26 : -22); ctx.lineTo(3, -13); ctx.lineTo(lv >= 6 ? 12 : 9, lv >= 6 ? -24 : -20); ctx.lineTo(7, -11);
+          ctx.closePath(); ctx.fill();
+          if (lv >= 6) {
+            ctx.strokeStyle = '#3ee89b'; ctx.lineWidth = 1.2; ctx.stroke();
+          }
+        }
+
+        // Evolving weapon: bone club -> grave sword -> halberd -> obsidian greatsword -> sovereign emerald scythe -> colossal titan scythe
+        const sw = Math.sin(t * 9 + s.phaseOffset) * 0.14;
+        ctx.save();
+        ctx.translate(7, 2);
+        ctx.rotate(sw);
+        if (lv === 1) {
+          ctx.fillStyle = '#c9c2b2'; ctx.strokeStyle = '#161a1e'; ctx.lineWidth = 1.6;
+          ctx.fillRect(0, -10, 4, 14); ctx.strokeRect(0, -10, 4, 14);
+        } else if (lv === 2) {
+          ctx.fillStyle = '#94a3b8'; ctx.strokeStyle = '#161a1e'; ctx.lineWidth = 1.6;
+          ctx.fillRect(1, -14, 3.8, 16); ctx.strokeRect(1, -14, 3.8, 16);
+          ctx.fillStyle = '#c9c2b2'; ctx.fillRect(-3, 0, 11, 2.5);
+        } else if (lv === 3) {
+          ctx.fillStyle = '#525b61'; ctx.fillRect(1, -18, 3, 24);
+          ctx.fillStyle = '#c9c2b2'; ctx.strokeStyle = '#161a1e'; ctx.lineWidth = 1.4;
+          ctx.beginPath(); ctx.moveTo(4, -18); ctx.lineTo(13, -12); ctx.lineTo(4, -6); ctx.closePath(); ctx.fill(); ctx.stroke();
+        } else if (lv === 4) {
+          ctx.fillStyle = '#1f262a'; ctx.strokeStyle = '#3ee89b'; ctx.lineWidth = 1.8;
+          ctx.beginPath(); ctx.moveTo(1, -22); ctx.lineTo(6, -16); ctx.lineTo(5, 2); ctx.lineTo(-1, 2); ctx.lineTo(-1, -16); ctx.closePath(); ctx.fill(); ctx.stroke();
+        } else if (lv === 5) {
+          ctx.fillStyle = '#161a1e'; ctx.strokeStyle = '#3ee89b'; ctx.lineWidth = 1.8;
+          ctx.fillRect(0, -21, 3.2, 27);
+          ctx.beginPath(); ctx.moveTo(2, -21); ctx.quadraticCurveTo(18, -19, 16, -3); ctx.quadraticCurveTo(11, -13, 2, -14); ctx.closePath(); ctx.fill(); ctx.stroke();
+        } else {
+          ctx.fillStyle = '#0f1417'; ctx.strokeStyle = '#9cf6d9'; ctx.lineWidth = 1.8;
+          ctx.fillRect(0, -26, 3.8, 33);
+          ctx.beginPath(); ctx.moveTo(2, -26); ctx.quadraticCurveTo(23, -22, 20, -2); ctx.quadraticCurveTo(13, -15, 2, -17); ctx.closePath(); ctx.fill(); ctx.stroke();
+          ctx.strokeStyle = '#3ee89b'; ctx.lineWidth = 1.1;
+          ctx.beginPath(); ctx.moveTo(4, -22); ctx.quadraticCurveTo(15, -19, 15, -8); ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      ctx.restore();
+    }
+  }
+
+  private drawGraveyardScenery(ctx: CanvasRenderingContext2D) {
+    const t = this.runTimeSec;
+    const cx = this.arenaW / 2;
+    const cy = this.arenaH / 2;
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(ARENA_PADDING, ARENA_PADDING, this.arenaW - ARENA_PADDING * 2, this.arenaH - ARENA_PADDING * 2, 12);
+    ctx.clip();
+
+    // Subtle cobblestone crosspath meeting at a cursed stone circle
+    ctx.fillStyle = '#22282c';
+    ctx.fillRect(cx - 72, ARENA_PADDING, 144, this.arenaH - ARENA_PADDING * 2);
+    ctx.fillRect(ARENA_PADDING, cy - 64, this.arenaW - ARENA_PADDING * 2, 128);
+    ctx.fillStyle = '#2a3236';
+    for (let x = ARENA_PADDING + 20; x < this.arenaW - ARENA_PADDING; x += 38) {
+      ctx.fillRect(x, cy - 50 + ((x * 7) % 12), 26, 18);
+      ctx.fillRect(x + 12, cy + 16 + ((x * 5) % 12), 24, 18);
+    }
+
+    // Center mossy stone seal ring
+    ctx.strokeStyle = 'rgba(62,232,155,0.22)';
+    ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.arc(cx, cy, 118, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = 'rgba(201,194,178,0.12)';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(cx, cy, 86, 0, Math.PI * 2); ctx.stroke();
+
+    // Tall arched wrought-iron north gate silhouette
+    ctx.strokeStyle = '#2e3438';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.arc(cx, ARENA_PADDING + 4, 88, Math.PI, Math.PI * 2, true);
+    ctx.stroke();
+    for (let gx = -72; gx <= 72; gx += 18) {
+      ctx.beginPath();
+      ctx.moveTo(cx + gx, ARENA_PADDING);
+      ctx.lineTo(cx + gx, ARENA_PADDING + 34);
+      ctx.stroke();
+    }
+
+    // Leaning headstones around edges
+    const stones = [
+      [cx - 380, cy - 230, -0.1], [cx + 390, cy - 220, 0.08], [cx - 420, cy + 190, 0.12],
+      [cx + 410, cy + 200, -0.09], [cx - 210, cy - 255, 0.06], [cx + 225, cy + 245, -0.07],
+    ];
+    for (const [sx, sy, rot] of stones) {
+      ctx.save();
+      ctx.translate(sx, sy);
+      ctx.rotate(rot);
+      ctx.fillStyle = '#252d30';
+      ctx.strokeStyle = '#101417';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-16, 18); ctx.lineTo(-16, -6); ctx.arc(0, -6, 16, Math.PI, Math.PI * 2); ctx.lineTo(16, 18); ctx.closePath();
+      ctx.fill(); ctx.stroke();
+      ctx.strokeStyle = 'rgba(62,232,155,0.28)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.moveTo(0, -14); ctx.lineTo(0, 6); ctx.moveTo(-6, -6); ctx.lineTo(6, -6); ctx.stroke();
+      ctx.restore();
+    }
+
+    // Corner gnarled bare trees & flickering emerald-amber lanterns
+    const corners = [
+      [ARENA_PADDING + 68, ARENA_PADDING + 68],
+      [this.arenaW - ARENA_PADDING - 68, ARENA_PADDING + 68],
+      [ARENA_PADDING + 68, this.arenaH - ARENA_PADDING - 68],
+      [this.arenaW - ARENA_PADDING - 68, this.arenaH - ARENA_PADDING - 68],
+    ];
+    for (const [lx, ly] of corners) {
+      const flick = 0.85 + Math.sin(t * 5.2 + lx) * 0.15;
+      const lg = ctx.createRadialGradient(lx, ly, 4, lx, ly, 96 * flick);
+      lg.addColorStop(0, 'rgba(62,232,155,0.22)');
+      lg.addColorStop(0.5, 'rgba(201,194,178,0.08)');
+      lg.addColorStop(1, 'rgba(22,26,30,0)');
+      ctx.fillStyle = lg;
+      ctx.beginPath(); ctx.arc(lx, ly, 96 * flick, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#2e3438';
+      ctx.beginPath(); ctx.arc(lx, ly, 10, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#9cf6d9';
+      ctx.beginPath(); ctx.arc(lx, ly, 4.5, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // Drifting low graveyard fog wisps
+    ctx.fillStyle = 'rgba(156,246,217,0.045)';
+    for (let k = 0; k < 5; k++) {
+      const fx = ((t * 22 + k * 340) % (this.arenaW + 300)) - 150;
+      const fy = ARENA_PADDING + 90 + (k * 130) % (this.arenaH - 180);
+      ctx.beginPath();
+      ctx.ellipse(fx, fy, 150, 40, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  private drawLordSepulcherBoss(ctx: CanvasRenderingContext2D, e: Enemy, isFlash: boolean) {
+    const t = this.runTimeSec;
+    const r = e.radius;
+    const phase = e.bossPhase ?? 1;
+    const sway = Math.sin(t * 2.8) * 3;
+    ctx.save();
+    // Swirling green graveyard mist base
+    const baseG = ctx.createRadialGradient(0, r * 0.4, 8, 0, r * 0.4, r * 1.45);
+    baseG.addColorStop(0, phase >= 3 ? 'rgba(62,232,155,0.4)' : 'rgba(62,232,155,0.22)');
+    baseG.addColorStop(1, 'rgba(22,26,30,0)');
+    ctx.fillStyle = baseG;
+    ctx.beginPath(); ctx.ellipse(0, r * 0.4, r * 1.45, r * 0.72, 0, 0, Math.PI * 2); ctx.fill();
+
+    // Tattered iron-and-slate burial robes
+    ctx.fillStyle = isFlash ? '#ffffff' : '#1b2126';
+    ctx.strokeStyle = phase >= 2 ? '#3ee89b' : '#2e3438';
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.moveTo(0, -r * 0.95);
+    ctx.quadraticCurveTo(r * 1.12, -r * 0.15, r * 0.95, r * 0.85);
+    ctx.lineTo(r * 0.48, r * 0.56);
+    ctx.lineTo(r * 0.15, r * 0.94);
+    ctx.lineTo(-r * 0.18, r * 0.6);
+    ctx.lineTo(-r * 0.55, r * 0.92);
+    ctx.lineTo(-r * 0.95, r * 0.85);
+    ctx.quadraticCurveTo(-r * 1.12, -r * 0.15, 0, -r * 0.95);
+    ctx.closePath();
+    ctx.fill(); ctx.stroke();
+
+    // Bone-trimmed shoulders & chest rib medallion
+    ctx.fillStyle = isFlash ? '#ffffff' : '#c9c2b2';
+    ctx.beginPath();
+    ctx.ellipse(-r * 0.62, -r * 0.1, r * 0.34, r * 0.18, -0.3, 0, Math.PI * 2);
+    ctx.ellipse(r * 0.62, -r * 0.1, r * 0.34, r * 0.18, 0.3, 0, Math.PI * 2);
+    ctx.fill(); ctx.stroke();
+
+    // Skull-crowned cowl
+    ctx.fillStyle = isFlash ? '#ffffff' : '#dcd5c7';
+    ctx.beginPath(); ctx.arc(0, -r * 0.34 + sway * 0.3, r * 0.44, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    // Iron crown spikes
+    ctx.fillStyle = '#3ee89b';
+    ctx.beginPath();
+    ctx.moveTo(-r * 0.38, -r * 0.62); ctx.lineTo(-r * 0.42, -r * 1.12); ctx.lineTo(-r * 0.16, -r * 0.72);
+    ctx.lineTo(0, -r * 1.24); ctx.lineTo(r * 0.16, -r * 0.72);
+    ctx.lineTo(r * 0.42, -r * 1.12); ctx.lineTo(r * 0.38, -r * 0.62);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+
+    // Glowing jade eye sockets
+    ctx.fillStyle = '#3ee89b';
+    ctx.beginPath();
+    ctx.ellipse(-r * 0.16, -r * 0.36 + sway * 0.3, r * 0.11, r * 0.08, -0.2, 0, Math.PI * 2);
+    ctx.ellipse(r * 0.16, -r * 0.36 + sway * 0.3, r * 0.11, r * 0.08, 0.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Brass Soul Lantern on left hand & Reaping Staff on right hand
+    ctx.save();
+    ctx.translate(-r * 0.92, sway);
+    ctx.fillStyle = '#9cf6d9'; ctx.strokeStyle = '#c9c2b2'; ctx.lineWidth = 2.4;
+    ctx.beginPath(); ctx.arc(0, 0, 12, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.restore();
+
+    ctx.save();
+    ctx.translate(r * 0.9, -sway);
+    ctx.strokeStyle = '#2e3438'; ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.moveTo(0, r * 0.65); ctx.lineTo(0, -r * 0.85); ctx.stroke();
+    ctx.fillStyle = '#1f262a'; ctx.strokeStyle = '#3ee89b'; ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(0, -r * 0.85); ctx.quadraticCurveTo(r * 0.65, -r * 0.8, r * 0.55, -r * 0.2); ctx.quadraticCurveTo(r * 0.28, -r * 0.6, 0, -r * 0.62);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.restore();
+    ctx.restore();
+  }
+
+  private drawSoulDrainTethers(ctx: CanvasRenderingContext2D) {
+    if (this.soulDrainTethers.length === 0) return;
+    const t = this.runTimeSec;
+    ctx.save();
+    for (const td of this.soulDrainTethers) {
+      const ratio = clamp(td.life / td.maxLife, 0, 1);
+      const dx = td.toX - td.fromX;
+      const dy = td.toY - td.fromY;
+      const len = Math.max(1, Math.hypot(dx, dy));
+      const nx = -dy / len;
+      const ny = dx / len;
+      const wave = Math.sin(t * 14 + td.seed) * 18;
+      const cx1 = td.fromX + dx * 0.35 + nx * wave;
+      const cy1 = td.fromY + dy * 0.35 + ny * wave;
+      const cx2 = td.fromX + dx * 0.68 - nx * wave * 0.7;
+      const cy2 = td.fromY + dy * 0.68 - ny * wave * 0.7;
+
+      // Outer billowing green smoke ribbon
+      ctx.globalAlpha = ratio * 0.42;
+      ctx.strokeStyle = '#207552';
+      ctx.lineWidth = td.isBoss ? 18 : 13;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(td.fromX, td.fromY);
+      ctx.bezierCurveTo(cx1, cy1, cx2, cy2, td.toX, td.toY);
+      ctx.stroke();
+
+      // Core spectral emerald stream
+      ctx.globalAlpha = ratio * 0.85;
+      ctx.strokeStyle = td.color;
+      ctx.lineWidth = td.isBoss ? 7 : 5;
+      ctx.stroke();
+
+      // Bright inner soul-thread filament
+      ctx.strokeStyle = '#9cf6d9';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Flowing soul orbs traveling from victim into skull jaw!
+      ctx.fillStyle = '#9cf6d9';
+      for (let k = 0; k < 3; k++) {
+        const u = (1 - ratio + k * 0.33) % 1;
+        const mu = 1 - u;
+        const px = mu * mu * mu * td.fromX + 3 * mu * mu * u * cx1 + 3 * mu * u * u * cx2 + u * u * u * td.toX;
+        const py = mu * mu * mu * td.fromY + 3 * mu * mu * u * cy1 + 3 * mu * u * u * cy2 + u * u * u * td.toY;
+        ctx.globalAlpha = ratio * 0.92;
+        ctx.beginPath();
+        ctx.arc(px, py, (td.isBoss ? 5.2 : 3.8) * (1 - u * 0.3), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
+  private drawConstellationLinks(ctx: CanvasRenderingContext2D) {
+    const marked = this.enemies.filter((e) => e.hp > 0 && (e.starMarkedTimer ?? 0) > 0);
+    if (marked.length < 2) return;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(125, 211, 252, 0.52)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([7, 6]);
+    ctx.lineDashOffset = -this.runTimeSec * 28;
+    for (let i = 0; i < marked.length; i++) {
+      for (let j = i + 1; j < marked.length; j++) {
+        const a = marked[i];
+        const b = marked[j];
+        if (Math.hypot(b.x - a.x, b.y - a.y) <= 285) {
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.stroke();
+        }
+      }
+    }
+    ctx.restore();
+  }
+
+  private drawRealmStatusCoatings(
+    ctx: CanvasRenderingContext2D,
+    r: number,
+    cursed: boolean,
+    starMarked: boolean,
+    slagged: boolean,
+    spored: boolean,
+    seed: number,
+    soulBound = false
+  ) {
+    const t = this.runTimeSec;
+    ctx.save();
+    if (soulBound) {
+      // Spinning spectral emerald Soul-Bound sigil ring around enemy/rival
+      ctx.strokeStyle = '#3ee89b';
+      ctx.lineWidth = 2.8;
+      ctx.globalAlpha = 0.88;
+      ctx.setLineDash([7, 5]);
+      ctx.lineDashOffset = -t * 24 + seed;
+      ctx.beginPath();
+      ctx.arc(0, 0, r + 6, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      // Rising jade tether diamonds
+      ctx.fillStyle = '#9cf6d9';
+      for (let k = 0; k < 2; k++) {
+        const a = t * 2.8 + seed + k * Math.PI;
+        const ox = Math.cos(a) * (r + 7);
+        const oy = Math.sin(a) * (r * 0.55) - 6;
+        ctx.beginPath();
+        ctx.moveTo(ox, oy - 4.5); ctx.lineTo(ox + 3.2, oy); ctx.lineTo(ox, oy + 4.5); ctx.lineTo(ox - 3.2, oy);
+        ctx.closePath(); ctx.fill();
+      }
+    }
+    if (slagged) {
+      ctx.strokeStyle = '#f97316';
+      ctx.lineWidth = 3;
+      ctx.globalAlpha = 0.72;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.94, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = '#fef08a';
+      for (let k = 0; k < 3; k++) {
+        const a = t * 1.4 + seed + k * 2.1;
+        ctx.beginPath(); ctx.arc(Math.cos(a) * r * 0.85, Math.sin(a) * r * 0.85, 2.2, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    if (spored) {
+      ctx.globalAlpha = 0.8;
+      for (let k = 0; k < 4; k++) {
+        const a = t * 2.2 + seed + k * 1.57;
+        ctx.fillStyle = k % 2 === 0 ? '#2dd4bf' : '#fb7185';
+        ctx.beginPath();
+        ctx.arc(Math.cos(a) * (r + 5), Math.sin(a) * (r * 0.7) - 3, 2.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    if (cursed) {
+      ctx.strokeStyle = '#a78bfa';
+      ctx.lineWidth = 2;
+      ctx.globalAlpha = 0.85;
+      ctx.beginPath();
+      ctx.ellipse(0, -r - 8, 9, 3.6, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    if (starMarked) {
+      ctx.globalAlpha = 0.92;
+      ctx.fillStyle = '#fef08a';
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 1.4;
+      const y = -r - 14 + Math.sin(t * 6 + seed) * 2;
+      ctx.beginPath();
+      ctx.moveTo(0, y - 6); ctx.lineTo(2.2, y - 2); ctx.lineTo(6.5, y); ctx.lineTo(2.2, y + 2);
+      ctx.lineTo(0, y + 6); ctx.lineTo(-2.2, y + 2); ctx.lineTo(-6.5, y); ctx.lineTo(-2.2, y - 2);
+      ctx.closePath();
+      ctx.fill(); ctx.stroke();
+    }
+    ctx.restore();
   }
 }

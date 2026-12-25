@@ -11,7 +11,15 @@ import { SplitShopScreen } from './components/SplitShopScreen';
 import { TitleScreen } from './components/TitleScreen';
 import { VsDraftOverlay } from './components/VsDraftOverlay';
 import { WeaponIcon } from './components/WeaponIcon';
-import { ARENA_CONFIGS, CHARACTER_MAP, FUN_ABILITY_MAP, TIER_COLORS } from './game/data';
+import {
+  ARENA_CONFIGS,
+  CHARACTER_MAP,
+  FUN_ABILITY_MAP,
+  TIER_COLORS,
+  getNecroGhostTitle,
+  getNecroNextThreshold,
+  getNecroSkeletonTitle,
+} from './game/data';
 import { MelonCatEngine } from './game/engine';
 import { HudSnapshot } from './game/types';
 
@@ -195,6 +203,11 @@ export default function App() {
                     <span className="text-[#ff8a8a]">THE GYM</span>{' '}
                     {snap.isEndless ? `ENDLESS W${snap.wave}` : `W${snap.wave}/${snap.maxWaves}`}
                   </>
+                ) : snap.mode === 'graveyard' ? (
+                  <>
+                    <span className="text-[#3ee89b]">THE GRAVEYARD</span>{' '}
+                    {snap.isEndless ? `ENDLESS W${snap.wave}` : `W${snap.wave}/${snap.maxWaves}`}
+                  </>
                 ) : snap.mode === 'vs' ? (
                   <>
                     <span className="text-[#d8b4fe]">VS COLOSSEUM</span>{' '}
@@ -293,9 +306,11 @@ export default function App() {
                           ? 'JUNK'
                           : snap.mode === 'gym'
                             ? 'GYM'
-                            : snap.mode === 'boss_rush'
-                              ? 'RUSH'
-                              : `D${snap.danger}`}
+                            : snap.mode === 'graveyard'
+                              ? 'GRAVE'
+                              : snap.mode === 'boss_rush'
+                                ? 'RUSH'
+                                : `D${snap.danger}`}
                   </span>
                   {snap.bossPhase >= 2 && (
                     <span
@@ -354,14 +369,128 @@ export default function App() {
           </div>
         )}
 
-      {/* Mobile Dash Button (P1) */}
+      {/* Necromancer Side Mastery Bars & Private Souls Counter */}
+      {snap &&
+        (snap.phase === 'PLAYING' || snap.phase === 'PAUSED') &&
+        snap.players.some((p) => CHARACTER_MAP[p.characterId]?.isNecromancer) && (
+          <aside className="fixed right-2.5 sm:right-4 top-1/2 -translate-y-1/2 z-10 pointer-events-none flex flex-col gap-2">
+            {snap.players
+              .filter((p) => CHARACTER_MAP[p.characterId]?.isNecromancer)
+              .map((p) => {
+                const skLv = p.skullMasteryLv ?? 1;
+                const scLv = p.scytheMasteryLv ?? 1;
+                const skSum = p.skullTierSum ?? 0;
+                const scSum = p.scytheTierSum ?? 0;
+                const skNext = getNecroNextThreshold(skLv);
+                const scNext = getNecroNextThreshold(scLv);
+                const skPct = skLv >= 6 ? 100 : Math.min(100, (skSum / Math.max(1, skNext)) * 100);
+                const scPct = scLv >= 6 ? 100 : Math.min(100, (scSum / Math.max(1, scNext)) * 100);
+                const activeCost =
+                  p.necroFamily === 'scythe'
+                    ? (p.scytheSummonCost ?? 5)
+                    : (p.skullSummonCost ?? 4);
+                const canSummon = (p.necroFamily !== null || snap.mode === 'vs') && (p.souls ?? 0) >= activeCost;
+                return (
+                  <div
+                    key={p.slot}
+                    className="w-[152px] sm:w-[172px] rounded-xl bg-[#161a1e]/92 border border-[#2e3438] p-2.5 shadow-[0_8px_22px_rgba(0,0,0,0.5)] flex flex-col gap-2"
+                  >
+                    <div className="flex items-center justify-between gap-1 border-b border-[#252d30] pb-1.5">
+                      <span className="font-mono-num text-[10px] font-bold" style={{ color: p.color }}>
+                        {snap.players.length > 1 ? `${p.label} ` : ''}SOULS
+                        {snap.mode === 'vs' ? ' · LV3+' : ''}
+                      </span>
+                      <span className="font-mono-num text-base font-bold text-[#3ee89b] leading-none">
+                        {p.souls ?? 0}
+                      </span>
+                    </div>
+
+                    {/* Skull / Spectral Ghost 6-Level Mastery Bar */}
+                    <div className={`flex flex-col gap-0.5 ${p.necroFamily === 'scythe' ? 'opacity-45' : ''}`}>
+                      <div className="flex items-center justify-between text-[9.5px] font-mono-num">
+                        <span className="text-[#9cf6d9] font-bold">SKULL · LV{skLv}</span>
+                        <span className="text-[#c9c2b2]">
+                          {skLv >= 6 ? 'MAX' : `${skSum}/${skNext}`}
+                        </span>
+                      </div>
+                      <div className="h-2.5 rounded-sm bg-[#0f1316] border border-[#2e3438] overflow-hidden grid grid-cols-6 gap-px p-px">
+                        {[1, 2, 3, 4, 5, 6].map((seg) => (
+                          <div
+                            key={seg}
+                            className="h-full rounded-[1px]"
+                            style={{
+                              backgroundColor:
+                                seg <= skLv
+                                  ? '#3ee89b'
+                                  : seg === skLv + 1 && skPct > 0
+                                    ? 'rgba(62,232,155,0.28)'
+                                    : '#1d2428',
+                            }}
+                          />
+                        ))}
+                      </div>
+                      <div className="flex items-center justify-between text-[9px] font-mono-num text-[#9ba6aa]">
+                        <span className="truncate max-w-[104px]">{getNecroGhostTitle(skLv)}</span>
+                        <span className="text-[#9cf6d9]">{p.skullSummonCost ?? 4}S</span>
+                      </div>
+                    </div>
+
+                    {/* Scythe / Skeleton Warrior 6-Level Mastery Bar */}
+                    <div className={`flex flex-col gap-0.5 ${p.necroFamily === 'skull' ? 'opacity-45' : ''}`}>
+                      <div className="flex items-center justify-between text-[9.5px] font-mono-num">
+                        <span className="text-[#e6dfd1] font-bold">SCYTHE · LV{scLv}</span>
+                        <span className="text-[#c9c2b2]">
+                          {scLv >= 6 ? 'MAX' : `${scSum}/${scNext}`}
+                        </span>
+                      </div>
+                      <div className="h-2.5 rounded-sm bg-[#0f1316] border border-[#2e3438] overflow-hidden grid grid-cols-6 gap-px p-px">
+                        {[1, 2, 3, 4, 5, 6].map((seg) => (
+                          <div
+                            key={seg}
+                            className="h-full rounded-[1px]"
+                            style={{
+                              backgroundColor:
+                                seg <= scLv
+                                  ? '#c9c2b2'
+                                  : seg === scLv + 1 && scPct > 0
+                                    ? 'rgba(201,194,178,0.28)'
+                                    : '#1d2428',
+                            }}
+                          />
+                        ))}
+                      </div>
+                      <div className="flex items-center justify-between text-[9px] font-mono-num text-[#9ba6aa]">
+                        <span className="truncate max-w-[104px]">{getNecroSkeletonTitle(scLv)}</span>
+                        <span className="text-[#c9c2b2]">{p.scytheSummonCost ?? 5}S</span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between text-[9.5px] font-mono-num border-t border-[#252d30] pt-1 text-[#c9c2b2]">
+                      <span>
+                        {p.activeSummonCount ?? 0}/{p.necroSummonCap ?? 3} MINIONS
+                      </span>
+                      <span className={canSummon ? 'text-[#3ee89b] font-bold' : 'text-[#6c767b]'}>
+                        {p.dashKey} · {activeCost}S
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+          </aside>
+        )}
+
+      {/* Mobile Dash / Summon Button (P1) */}
       {snap && snap.phase === 'PLAYING' && snap.players.length === 1 && (
         <button
           onClick={() => engineRef.current?.triggerDash()}
-          className="fixed bottom-5 right-5 z-10 sm:hidden w-14 h-14 rounded-full bg-[#1a1d21]/92 border-2 border-[#7ce85b] text-[#f3f2ee] font-display font-bold text-xs shadow-lg active:scale-95 transition-transform"
+          className={`fixed bottom-5 right-5 z-10 sm:hidden w-14 h-14 rounded-full bg-[#1a1d21]/92 border-2 text-[#f3f2ee] font-display font-bold text-xs shadow-lg active:scale-95 transition-transform ${
+            CHARACTER_MAP[snap.players[0].characterId]?.isNecromancer
+              ? 'border-[#3ee89b]'
+              : 'border-[#7ce85b]'
+          }`}
           style={{ opacity: snap.players[0].dashReadyPct >= 1 ? 1 : 0.55 }}
         >
-          Dash
+          {CHARACTER_MAP[snap.players[0].characterId]?.isNecromancer ? 'Summon' : 'Dash'}
         </button>
       )}
 
@@ -412,7 +541,9 @@ export default function App() {
                     ? 'The Junkyard'
                     : snap.mode === 'gym'
                       ? 'The Gym'
-                      : `Danger ${snap.danger}`}{' '}
+                      : snap.mode === 'graveyard'
+                        ? 'The Graveyard'
+                        : `Danger ${snap.danger}`}{' '}
               · Kills {snap.totalKills}
             </p>
 

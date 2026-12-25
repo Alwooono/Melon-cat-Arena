@@ -1,4 +1,23 @@
-export type MusicMode = 'off' | 'wave' | 'boss' | 'big_al' | 'chrono_rind' | 'd0' | 'd1' | 'd2' | 'd3' | 'd4' | 'd5' | 'carnival' | 'vs';
+export type MusicMode =
+  | 'off'
+  | 'wave'
+  | 'boss'
+  | 'big_al'
+  | 'chrono_rind'
+  | 'd0'
+  | 'd1'
+  | 'd2'
+  | 'd3'
+  | 'd4'
+  | 'd5'
+  | 'carnival'
+  | 'vs'
+  | 'grave_shop'
+  | 'grave_wave'
+  | 'grave_boss'
+  | 'shop_starlight'
+  | 'shop_forge'
+  | 'shop_fungal';
 
 class SoundEngine {
   private ctx: AudioContext | null = null;
@@ -116,7 +135,19 @@ class SoundEngine {
                 ? 210
                 : this.musicMode === 'd4'
                   ? 250
-                  : 275;
+                  : this.musicMode === 'grave_shop'
+                    ? 360
+                    : this.musicMode === 'grave_wave'
+                      ? 230
+                      : this.musicMode === 'grave_boss'
+                        ? 182
+                        : this.musicMode === 'shop_starlight'
+                          ? 240
+                          : this.musicMode === 'shop_forge'
+                            ? 235
+                            : this.musicMode === 'shop_fungal'
+                              ? 265
+                              : 275;
     this.tickMusic();
     this.musicTimer = window.setInterval(() => {
       this.tickMusic();
@@ -342,6 +373,154 @@ class SoundEngine {
       }
       if (step % 2 === 0) this.musicNote(160, 34, 0.1, 'sine', 0.36, now);
       if (step % 4 === 2) this.noiseBurst(0.08, 0.14, 1500, now);
+    } else if (this.musicMode === 'grave_shop') {
+      // Haunting Graveyard Shop: pipe-organ minor waltz, tubular church bells, sparse harpsichord echoes (C harmonic minor)
+      const step = this.stepIdx % 12;
+      const bar = Math.floor(this.stepIdx / 12) % 2;
+      const organRoot = bar === 0 ? 130.81 : 103.83;
+      if (step === 0) {
+        this.musicNote(organRoot, organRoot, 2.05, 'triangle', 0.16, now, 480);
+        this.musicNote(organRoot * 1.189, organRoot * 1.189, 1.95, 'sine', 0.085, now);
+        this.musicNote(organRoot * 1.498, organRoot * 1.498, 1.95, 'triangle', 0.075, now, 640);
+        // Distant tubular church bell toll
+        this.musicNote(organRoot * 4, organRoot * 3.98, 1.75, 'sine', 0.048, now);
+        this.musicNote(organRoot * 5.99, organRoot * 5.95, 1.15, 'triangle', 0.018, now, 2200);
+      } else if (step === 6) {
+        const fifth = bar === 0 ? 98.0 : 123.47;
+        this.musicNote(fifth, fifth, 1.65, 'triangle', 0.13, now, 440);
+        this.musicNote(fifth * 1.5, fifth * 1.5, 1.5, 'sine', 0.065, now);
+      }
+      const harps = bar === 0
+        ? [523.25, 0, 392.0, 311.13, 0, 392.0, 493.88, 0, 392.0, 293.66, 0, 246.94]
+        : [415.3, 0, 311.13, 261.63, 0, 311.13, 392.0, 0, 493.88, 392.0, 311.13, 246.94];
+      const h = harps[step];
+      if (h > 0) {
+        this.musicNote(h, h * 0.996, 0.3, 'sawtooth', 0.045, now, 1280);
+        this.musicNote(h * 0.5, h * 0.5, 0.36, 'triangle', 0.048, now, 840);
+      }
+      if (step === 0 || step === 6) {
+        this.musicNote(65.41, 46.0, 0.25, 'sine', 0.18, now);
+      }
+    } else if (this.musicMode === 'grave_wave') {
+      // The Graveyard Wave March: gothic timpani, eerie choir-pad swells, iron-chain percussion, baroque minor arp (D harmonic minor)
+      const step = this.stepIdx % 16;
+      const bar = Math.floor(this.stepIdx / 16) % 2;
+      const bass = bar === 0
+        ? [73.42, 0, 73.42, 110.0, 65.41, 0, 65.41, 98.0, 58.27, 0, 58.27, 87.31, 69.3, 0, 82.41, 98.0]
+        : [73.42, 0, 87.31, 0, 82.41, 0, 110.0, 0, 103.83, 0, 87.31, 0, 73.42, 69.3, 65.41, 82.41];
+      const b = bass[step];
+      if (b > 0) {
+        this.musicNote(b, b * 0.985, 0.24, 'sawtooth', 0.17, now, 420);
+        this.musicNote(b * 0.5, b * 0.5, 0.28, 'sine', 0.16, now);
+      }
+      const arp = bar === 0
+        ? [293.66, 349.23, 440.0, 587.33, 554.37, 440.0, 349.23, 293.66, 261.63, 349.23, 440.0, 523.25, 493.88, 392.0, 329.63, 277.18]
+        : [587.33, 440.0, 349.23, 440.0, 554.37, 440.0, 329.63, 440.0, 523.25, 440.0, 349.23, 440.0, 493.88, 369.99, 277.18, 293.66];
+      const note = arp[step];
+      this.musicNote(note, note * 0.998, 0.19, 'triangle', 0.095, now, 1650);
+      // Choir-pad swell every 8 steps
+      if (step === 0 || step === 8) {
+        const root = bar === 0 ? (step === 0 ? 146.83 : 116.54) : step === 0 ? 174.61 : 138.59;
+        this.musicNote(root, root, 1.45, 'triangle', 0.085, now, 620);
+        this.musicNote(root * 1.189, root * 1.189, 1.45, 'sine', 0.055, now);
+      }
+      // Timpani & iron chain rattle
+      if (step % 4 === 0) this.musicNote(122, 42, 0.16, 'sine', 0.31, now);
+      if (step === 12 || step === 14) this.musicNote(96, 38, 0.14, 'sine', 0.24, now);
+      if (step % 4 === 2) {
+        this.noiseBurst(0.06, 0.065, 3600, now);
+      } else if (step % 2 === 1) {
+        this.noiseBurst(0.024, 0.032, 4800, now);
+      }
+    } else if (this.musicMode === 'grave_boss') {
+      // Lord Sepulcher, The Crypt Warden: cathedral organ stabs, racing low-string ostinato, booming bell tolls (C# harmonic minor)
+      const step = this.stepIdx % 16;
+      const bar = Math.floor(this.stepIdx / 16) % 2;
+      const bass = bar === 0
+        ? [69.3, 69.3, 138.59, 69.3, 73.42, 69.3, 103.83, 69.3, 61.74, 61.74, 123.47, 61.74, 65.41, 69.3, 82.41, 103.83]
+        : [69.3, 138.59, 69.3, 155.56, 164.81, 138.59, 103.83, 69.3, 92.5, 138.59, 92.5, 123.47, 103.83, 92.5, 82.41, 69.3];
+      const lead = bar === 0
+        ? [554.37, 0, 523.25, 415.3, 554.37, 659.25, 0, 622.25, 493.88, 0, 415.3, 369.99, 415.3, 493.88, 554.37, 659.25]
+        : [830.61, 659.25, 554.37, 659.25, 739.99, 622.25, 554.37, 415.3, 659.25, 554.37, 493.88, 415.3, 554.37, 622.25, 659.25, 554.37];
+      this.musicNote(bass[step], bass[step] * 0.985, 0.16, 'sawtooth', 0.24, now, 540);
+      if (lead[step] > 0) {
+        this.musicNote(lead[step], lead[step], 0.16, step % 2 === 0 ? 'sawtooth' : 'square', 0.088, now, 1950);
+        this.musicNote(lead[step] * 0.5, lead[step] * 0.5, 0.16, 'triangle', 0.045, now, 1100);
+      }
+      // Cathedral organ stabs & booming bell toll on bar starts
+      if (step === 0 || step === 8) {
+        const root = step === 0 ? 138.59 : bar === 0 ? 123.47 : 110.0;
+        this.musicNote(root, root, 0.65, 'sawtooth', 0.095, now, 720);
+        this.musicNote(root * 1.189, root * 1.189, 0.62, 'sawtooth', 0.06, now, 780);
+        this.musicNote(root * 1.498, root * 1.498, 0.62, 'sawtooth', 0.055, now, 780);
+      }
+      if (step === 0 && bar === 0) {
+        this.musicNote(277.18, 275.5, 1.9, 'sine', 0.11, now);
+        this.musicNote(554.37, 551.0, 1.35, 'triangle', 0.04, now, 2200);
+      }
+      if (step % 2 === 0) this.musicNote(158, 36, 0.12, 'sine', 0.37, now);
+      if (step % 4 === 2) this.noiseBurst(0.085, 0.13, 1550, now);
+      else this.noiseBurst(0.025, 0.045, 4200, now);
+    } else if (this.musicMode === 'shop_starlight') {
+      // Twinkling celestial harp & music-box arpeggios (E major / Lydian shimmer)
+      const step = this.stepIdx % 16;
+      const bar = Math.floor(this.stepIdx / 16) % 2;
+      const arpA = [329.63, 415.3, 493.88, 659.25, 739.99, 659.25, 493.88, 415.3, 369.99, 493.88, 622.25, 739.99, 987.77, 739.99, 622.25, 493.88];
+      const arpB = [329.63, 440.0, 554.37, 659.25, 830.61, 659.25, 554.37, 440.0, 293.66, 369.99, 493.88, 659.25, 739.99, 659.25, 493.88, 415.3];
+      const note = (bar === 0 ? arpA : arpB)[step];
+      this.musicNote(note, note * 1.002, 0.42, 'sine', 0.095, now);
+      if (step % 2 === 0) {
+        this.musicNote(note * 2, note * 2.003, 0.28, 'triangle', 0.032, now);
+      }
+      if (step === 0 || step === 8) {
+        const pad = bar === 0 ? (step === 0 ? 164.81 : 185.0) : step === 0 ? 146.83 : 123.47;
+        this.musicNote(pad, pad, 1.4, 'sine', 0.11, now);
+        this.musicNote(pad * 1.5, pad * 1.5, 1.25, 'triangle', 0.04, now, 1100);
+      }
+    } else if (this.musicMode === 'shop_forge') {
+      // Heavy rhythmic anvil-clang industrial furnace groove (D Phrygian)
+      const step = this.stepIdx % 16;
+      const bass = [73.42, 73.42, 0, 77.78, 73.42, 0, 110.0, 0, 73.42, 73.42, 0, 65.41, 69.3, 0, 82.41, 77.78][step];
+      if (bass > 0) {
+        this.musicNote(bass, bass * 0.97, 0.2, 'sawtooth', 0.18, now, 420);
+      }
+      // Metallic anvil strike on off-beats and downbeats
+      if (step === 0 || step === 4 || step === 8 || step === 12) {
+        this.musicNote(142, 39, 0.14, 'sine', 0.28, now);
+      }
+      if (step === 2 || step === 6 || step === 10 || step === 14) {
+        this.musicNote(880, 698.46, 0.18, 'triangle', 0.065, now);
+        this.musicNote(1760, 1396.9, 0.11, 'square', 0.025, now, 2800);
+        this.noiseBurst(0.045, 0.075, 2900, now);
+      }
+      if (step === 0 || step === 8) {
+        this.musicNote(146.83, 146.83, 0.72, 'sawtooth', 0.06, now, 460);
+        this.musicNote(220.0, 220.0, 0.72, 'sawtooth', 0.045, now, 460);
+      }
+      if (step === 15) {
+        this.noiseBurst(0.11, 0.065, 1600, now);
+      }
+    } else if (this.musicMode === 'shop_fungal') {
+      // Bubbling marimba & subterranean bioluminescent pulse (F# Dorian)
+      const step = this.stepIdx % 16;
+      const bar = Math.floor(this.stepIdx / 16) % 2;
+      const bass = [92.5, 0, 110.0, 0, 92.5, 0, 138.59, 0, 110.0, 0, 123.47, 0, 92.5, 0, 82.41, 0][step];
+      if (bass > 0) this.musicNote(bass, bass * 0.99, 0.26, 'sine', 0.25, now);
+      const marimbaA = [369.99, 0, 440.0, 554.37, 0, 493.88, 369.99, 0, 440.0, 554.37, 0, 659.25, 554.37, 0, 440.0, 0];
+      const marimbaB = [369.99, 440.0, 0, 493.88, 554.37, 0, 659.25, 493.88, 440.0, 0, 369.99, 329.63, 293.66, 0, 369.99, 440.0];
+      const m = (bar === 0 ? marimbaA : marimbaB)[step];
+      if (m > 0) {
+        this.musicNote(m, m * 0.995, 0.14, 'triangle', 0.11, now, 1350);
+      }
+      // Soft spore-bubble plop accents
+      if (step === 3 || step === 11) {
+        this.musicNote(260, 620, 0.085, 'sine', 0.065, now);
+      } else if (step === 7) {
+        this.musicNote(310, 740, 0.095, 'sine', 0.055, now);
+      }
+      if (step % 4 === 2) {
+        this.noiseBurst(0.032, 0.032, 2400, now);
+      }
     }
 
     this.stepIdx = (this.stepIdx + 1) % 64;
@@ -539,7 +718,7 @@ class SoundEngine {
     }
   }
 
-  playSignatureAbility(kind: 'drop_beat' | 'polarity_flip' | 'thousand_fold' | 'oven_dome' | 'oven_ding' | 'tidal_surge' | 'eclipse_lens' | 'bass_drop' | 'burrow' | 'erupt' | 'refract' | 'cannon' | 'paper' | 'symphony') {
+  playSignatureAbility(kind: 'drop_beat' | 'symphony' | 'soul_summon' | 'grave_bell' | 'soul_drain') {
     switch (kind) {
       case 'drop_beat':
       case 'symphony':
@@ -547,44 +726,18 @@ class SoundEngine {
         this.tone(330, 330, 0.18, 'triangle', 0.042, 0.03);
         this.tone(392, 524, 0.22, 'sine', 0.045, 0.06);
         break;
-      case 'polarity_flip':
-        this.tone(180, 520, 0.14, 'sawtooth', 0.042);
-        this.tone(420, 190, 0.16, 'sine', 0.045, 0.05);
+      case 'soul_summon':
+        this.tone(190, 420, 0.26, 'triangle', 0.065);
+        this.tone(285, 620, 0.3, 'sine', 0.05, 0.04);
+        this.tone(110, 72, 0.24, 'sawtooth', 0.04);
         break;
-      case 'thousand_fold':
-      case 'paper':
-        this.tone(1280, 540, 0.07, 'triangle', 0.035);
-        this.tone(920, 380, 0.06, 'sine', 0.025, 0.03);
+      case 'grave_bell':
+        this.tone(277.18, 274, 0.65, 'sine', 0.095);
+        this.tone(554.37, 548, 0.45, 'triangle', 0.045);
         break;
-      case 'oven_dome':
-        this.tone(540, 420, 0.12, 'sine', 0.04);
-        this.tone(680, 680, 0.08, 'square', 0.025, 0.05);
-        break;
-      case 'oven_ding':
-        this.tone(1568, 1560, 0.34, 'sine', 0.068);
-        this.tone(3136, 3120, 0.22, 'triangle', 0.032);
-        break;
-      case 'tidal_surge':
-        this.tone(180, 95, 0.2, 'sawtooth', 0.048);
-        this.tone(420, 220, 0.18, 'triangle', 0.032, 0.04);
-        break;
-      case 'eclipse_lens':
-      case 'refract':
-        this.tone(980, 1480, 0.14, 'sine', 0.042);
-        this.tone(1320, 1960, 0.16, 'triangle', 0.03, 0.04);
-        break;
-      case 'bass_drop':
-        this.tone(140, 42, 0.28, 'sawtooth', 0.065);
-        this.tone(90, 38, 0.26, 'square', 0.042, 0.03);
-        break;
-      case 'burrow':
-        this.tone(150, 72, 0.18, 'square', 0.045);
-        this.tone(110, 60, 0.16, 'sawtooth', 0.035, 0.05);
-        break;
-      case 'erupt':
-      case 'cannon':
-        this.tone(130, 38, 0.24, 'sawtooth', 0.072);
-        this.tone(280, 75, 0.18, 'square', 0.04, 0.02);
+      case 'soul_drain':
+        this.tone(380, 210, 0.14, 'sine', 0.032);
+        this.tone(540, 290, 0.12, 'triangle', 0.02);
         break;
     }
   }
@@ -654,6 +807,63 @@ class SoundEngine {
   playGameOver() {
     this.tone(330, 260, 0.18, 'triangle', 0.07, 0);
     this.tone(240, 150, 0.32, 'triangle', 0.075, 0.16);
+  }
+
+  playSummonRise() {
+    this.tone(185, 290, 0.14, 'triangle', 0.048, 0);
+    this.tone(370, 520, 0.16, 'sine', 0.035, 0.05);
+  }
+
+  playReactionCombo(
+    kind:
+      | 'meltdown'
+      | 'shatter'
+      | 'detonate'
+      | 'bloom'
+      | 'soul_nova'
+      | 'comet_hail'
+      | 'hellfire'
+      | 'permafrost'
+      | 'prism'
+      | 'solar'
+      | 'boiling'
+      | 'mind_break'
+  ) {
+    switch (kind) {
+      case 'meltdown':
+      case 'solar':
+        this.tone(190, 62, 0.24, 'sawtooth', 0.075, 0);
+        this.tone(540, 180, 0.18, 'square', 0.042, 0.03);
+        break;
+      case 'shatter':
+      case 'comet_hail':
+      case 'permafrost':
+        this.tone(1320, 2100, 0.09, 'triangle', 0.055, 0);
+        this.tone(1760, 880, 0.16, 'sine', 0.045, 0.04);
+        break;
+      case 'detonate':
+      case 'boiling':
+        this.tone(240, 78, 0.2, 'square', 0.06, 0);
+        this.tone(680, 220, 0.14, 'triangle', 0.04, 0.03);
+        break;
+      case 'bloom':
+        this.tone(320, 640, 0.16, 'sine', 0.052, 0);
+        this.tone(480, 780, 0.18, 'triangle', 0.042, 0.05);
+        break;
+      case 'soul_nova':
+      case 'prism':
+        this.tone(620, 1240, 0.15, 'sine', 0.052, 0);
+        this.tone(930, 1480, 0.18, 'triangle', 0.04, 0.04);
+        break;
+      case 'hellfire':
+        this.tone(140, 52, 0.28, 'sawtooth', 0.075, 0);
+        this.tone(415, 207, 0.22, 'triangle', 0.045, 0.04);
+        break;
+      case 'mind_break':
+        this.tone(880, 260, 0.16, 'sawtooth', 0.052, 0);
+        this.tone(1180, 440, 0.18, 'sine', 0.042, 0.04);
+        break;
+    }
   }
 }
 

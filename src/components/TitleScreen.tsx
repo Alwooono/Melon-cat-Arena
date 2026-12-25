@@ -3,6 +3,7 @@ import { Award, HardDrive, Lock, Music, Music2, Play, RotateCcw, Users, Volume2,
 import {
   BLOB_MADNESS_WAVES,
   BOSS_RUSH_WAVES,
+  GRAVEYARD_WAVES,
   GYM_WAVES,
   JUNKYARD_WAVES,
   MIRROR_ARENA_WAVES,
@@ -243,11 +244,13 @@ export function TitleScreen({
         ? ARENA_CONFIGS.junkyard
         : lobby.mode === 'gym'
           ? ARENA_CONFIGS.gym
-          : lobby.mode === 'vs'
-            ? ARENA_CONFIGS.colosseum
-            : lobby.mode === 'boss_rush'
-              ? ARENA_CONFIGS.boss_rush
-              : ARENA_CONFIGS[p1Char.arenaShape ?? 'standard'];
+          : lobby.mode === 'graveyard'
+            ? ARENA_CONFIGS.graveyard
+            : lobby.mode === 'vs'
+              ? ARENA_CONFIGS.colosseum
+              : lobby.mode === 'boss_rush'
+                ? ARENA_CONFIGS.boss_rush
+                : ARENA_CONFIGS[p1Char.arenaShape ?? 'standard'];
   const stackedArenaScale = Math.max(
     0.62,
     Math.min(
@@ -388,6 +391,17 @@ export function TitleScreen({
                 title="Always unlocked special level: 10 waves of Gym enemies with treadmills & lifting gear. Beat Big Al to unlock Gym Bro Cat!"
               >
                 The Gym{save.gymCleared ? ' ★' : ''}
+              </button>
+              <button
+                onClick={() => onSetMode('graveyard')}
+                className={`px-2.5 py-1 rounded-md text-xs font-display font-bold transition-all cursor-pointer whitespace-nowrap ${
+                  lobby.mode === 'graveyard'
+                    ? 'bg-[#3ee89b] text-[#0c1a14] shadow-[0_0_12px_rgba(62,232,155,0.5)]'
+                    : 'text-[#9cf6d9] hover:bg-[#3ee89b]/18 hover:text-[#d7ffef]'
+                }`}
+                title="Always unlocked special level: 10 waves through fog, iron gates, and carved headstones. Defeat Lord Sepulcher to unlock Necromancer!"
+              >
+                The Graveyard{save.graveyardCleared ? ' ★' : ''}
               </button>
               <button
                 onClick={() => onSetMode('vs')}
@@ -644,6 +658,25 @@ export function TitleScreen({
             <div className="flex items-center gap-2 text-[11px] shrink-0">
               <span className="text-[#7ce85b] font-semibold">
                 {save.gymCleared ? 'Unlocked: Gym Bro Cat' : 'Unlocks: Gym Bro Cat'}
+              </span>
+            </div>
+          </div>
+        ) : lobby.mode === 'graveyard' ? (
+          <div className="grid grid-cols-1 lg:grid-cols-[1.1fr_1.1fr_auto] gap-2 px-3.5 py-2 bg-[#161a1e] border border-[#3ee89b]/50 rounded-xl text-xs items-center">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+              <span className="font-display font-bold text-[#9cf6d9]">
+                The Graveyard · {GRAVEYARD_WAVES} Waves
+              </span>
+              <span className="text-white/25">·</span>
+              <span className="text-[#c9c2b2]">Iron Gates · Headstones · Lantern Mist</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0 text-[11px]">
+              <span className="text-[#3ee89b] font-semibold">Boss: Lord Sepulcher</span>
+              <span className="text-[#c9c2b2] truncate">(Pipe Organ Theme · Soul Bell · Risen Dead)</span>
+            </div>
+            <div className="flex items-center gap-2 text-[11px] shrink-0">
+              <span className="text-[#3ee89b] font-semibold">
+                {save.graveyardCleared ? 'Unlocked: Necromancer' : 'Unlocks: Necromancer'}
               </span>
             </div>
           </div>

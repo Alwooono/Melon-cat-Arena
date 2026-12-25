@@ -25,6 +25,9 @@ import {
   WEAPON_MAP,
   WEAPON_SETS,
   getEffectiveWeaponStats,
+  getNecroGhostTitle,
+  getNecroNextThreshold,
+  getNecroSkeletonTitle,
   getPlayerBinding,
   getWeaponSellValue,
 } from '../game/data';
@@ -97,10 +100,92 @@ function getTier4LivePreview(item: PassiveItemDef, p: PlayerHudSnapshot, seeds: 
       const hb = Math.max(0, p.stats.healingBonusPct + 15);
       return `With +15% Heal: +${Math.round(hb * 0.4)} Max HP* & +${(hb * 0.05).toFixed(2)} HP/s`;
     }
+    case 'sepulcher_grimoire': {
+      const earned = p.totalSoulsEarned ?? 0;
+      const steps = Math.floor(earned / 25);
+      return `Now (${earned} Souls earned): +${steps * 4}% Dmg & +${steps * 2} Soulbound`;
+    }
+    case 'crown_of_hollow_kings': {
+      const sb = Math.max(0, p.stats.soulbound);
+      const steps = Math.floor(sb / 10);
+      return `Now (${sb} Soulbound): +${steps * 6}% Dmg & +${steps} Armor`;
+    }
+    case 'celestial_codex': {
+      const st = Math.max(0, p.stats.starlight);
+      return `Now: +${Math.round(st * 0.4)}% Crit & +${Math.round(st * 0.3)} Ranged (from ${st} Starlight)`;
+    }
+    case 'astrolabe_heart': {
+      const st = Math.max(0, p.stats.starlight);
+      return `Now: +${Math.round(st * 0.5)}% All Dmg & wider constellation links`;
+    }
+    case 'volcanic_anvil': {
+      const arm = Math.max(0, p.stats.armor);
+      return `Now: +${Math.round(arm * 3)}% All Dmg & +${arm * 2} Temper (from ${arm} Armor)`;
+    }
+    case 'sovereign_hammer_seal': {
+      const tp = Math.max(0, p.stats.temper);
+      const step = Math.floor(tp / 10);
+      return `Now: +${step * 3} Melee & +${step * 3} Elem Dmg (from ${tp} Temper)`;
+    }
+    case 'elder_puffball': {
+      const my = Math.max(0, p.stats.mycelium);
+      return `Now: +${Math.round(my * 0.5)}% Heal Bonus & turret healing pulses`;
+    }
+    case 'bioluminescent_heart': {
+      const my = Math.max(0, p.stats.mycelium);
+      return `Now: +${Math.round(my * 0.4)} Max HP & +${Math.round(my * 0.4)}% Elem Dmg`;
+    }
     default:
       return null;
   }
 }
+
+const REALM_SHOP_THEMES = {
+  graveyard: {
+    label: 'The Graveyard Shop',
+    subtitle: 'Carved Headstones & Wrought Iron · 10 Graveyard Relics + Soulbound Weapons',
+    panelBg: 'bg-[#161a1e]',
+    headerBg: 'bg-gradient-to-r from-[#252d30] via-[#1c2226] to-[#161a1e]',
+    headerBorder: 'border-[#3ee89b]/45',
+    borderColor: '#3ee89b',
+    titleText: 'text-[#9cf6d9]',
+    subText: 'text-[#c9c2b2]',
+    accentHex: '#3ee89b',
+  },
+  starlight: {
+    label: 'Starlight Archive',
+    subtitle: 'Celestial Brass Atlas · 10 Exclusive Starlight Tomes + Weighted Arcane Weapons',
+    panelBg: 'bg-[#0c1428]',
+    headerBg: 'bg-gradient-to-r from-[#172554] via-[#101c3d] to-[#0c1326]',
+    headerBorder: 'border-[#fbbf24]/50',
+    borderColor: '#7dd3fc',
+    titleText: 'text-[#fef08a]',
+    subText: 'text-[#bae6fd]',
+    accentHex: '#fbbf24',
+  },
+  forge: {
+    label: 'Volcanic Forge',
+    subtitle: 'Soot & Molten Anvil · 10 Exclusive Forge Relics + Weighted Heavy Weapons',
+    panelBg: 'bg-[#18100d]',
+    headerBg: 'bg-gradient-to-r from-[#431407] via-[#27120c] to-[#1a1210]',
+    headerBorder: 'border-[#f97316]/55',
+    borderColor: '#f97316',
+    titleText: 'text-[#fed7aa]',
+    subText: 'text-[#fdba74]',
+    accentHex: '#f97316',
+  },
+  fungal: {
+    label: 'Mycelial Grotto',
+    subtitle: 'Bioluminescent Apothecary · 10 Exclusive Fungal Curios + Weighted Spore Weapons',
+    panelBg: 'bg-[#0d1919]',
+    headerBg: 'bg-gradient-to-r from-[#115e59] via-[#103032] to-[#0d1c1d]',
+    headerBorder: 'border-[#2dd4bf]/50',
+    borderColor: '#2dd4bf',
+    titleText: 'text-[#99f6e4]',
+    subText: 'text-[#fda4af]',
+    accentHex: '#2dd4bf',
+  },
+} as const;
 
 export function SplitShopScreen({
   snap,
@@ -212,7 +297,8 @@ export function SplitShopScreen({
   const isMirrorArena = snap.mode === 'mirror_arena';
   const isJunkyard = snap.mode === 'junkyard';
   const isGym = snap.mode === 'gym';
-  const isBonusMode = isBlobMadness || isMirrorArena || isJunkyard || isGym;
+  const isGraveyard = snap.mode === 'graveyard';
+  const isBonusMode = isBlobMadness || isMirrorArena || isJunkyard || isGym || isGraveyard;
   const isNextBoss = isBonusMode
     ? nextWave === snap.maxWaves || (snap.isEndless && nextWave % 10 === 0)
     : nextWave === 10 || nextWave === 20 || (snap.isEndless && nextWave % 10 === 0);
@@ -225,7 +311,9 @@ export function SplitShopScreen({
         ? 'The Old Mech'
         : isGym
           ? 'Big Al'
-          : dangerDef.bossName;
+          : isGraveyard
+            ? 'Lord Sepulcher'
+            : dangerDef.bossName;
   const pendingPlayers = snap.players.filter((p) => p.pendingLevelUps > 0);
   const isCompactFour = count >= 3;
 
@@ -247,6 +335,8 @@ export function SplitShopScreen({
                 <span className="text-[#f5be41] font-bold">The Junkyard</span>
               ) : isGym ? (
                 <span className="text-[#ff8a8a] font-bold">The Gym</span>
+              ) : isGraveyard ? (
+                <span className="text-[#3ee89b] font-bold">The Graveyard</span>
               ) : (
                 `D${snap.danger} · ${ARENA_CONFIGS[snap.arenaShape].name}`
               )}{' '}
@@ -395,6 +485,7 @@ function PlayerShopPanel({
 }: PlayerShopPanelProps) {
   const charDef = CHARACTER_MAP[p.characterId];
   const isArchitect = Boolean(charDef.isArchitect && p.architectTurret);
+  const realmTheme = charDef.exclusiveShopTheme ? REALM_SHOP_THEMES[charDef.exclusiveShopTheme] : null;
   const isLevelUp = p.pendingLevelUps > 0;
   const mergeCounts = new Map<string, number>();
   const setCounts = new Map<WeaponSetId, number>();
@@ -423,15 +514,19 @@ function PlayerShopPanel({
 
   return (
     <div
-      className="flex flex-col bg-[#181b21] border-2 rounded-xl overflow-hidden min-h-0 shadow-xl"
-      style={{ borderColor: isArchitect ? '#47c8ff' : p.color }}
+      className={`flex flex-col border-2 rounded-xl overflow-hidden min-h-0 shadow-xl ${
+        realmTheme ? realmTheme.panelBg : 'bg-[#181b21]'
+      }`}
+      style={{ borderColor: realmTheme ? realmTheme.borderColor : isArchitect ? '#47c8ff' : p.color }}
     >
       {/* Player Header */}
       <div
         className={`flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b ${
-          isArchitect
-            ? 'bg-gradient-to-r from-[#10232e] to-[#131820] border-[#47c8ff]/35'
-            : 'bg-[#121418] border-[#2c313a]'
+          realmTheme
+            ? `${realmTheme.headerBg} ${realmTheme.headerBorder}`
+            : isArchitect
+              ? 'bg-gradient-to-r from-[#10232e] to-[#131820] border-[#47c8ff]/35'
+              : 'bg-[#121418] border-[#2c313a]'
         }`}
       >
         <div className="flex items-center gap-3 min-w-0">
@@ -441,9 +536,14 @@ function PlayerShopPanel({
               <span className="font-mono-num font-bold text-sm" style={{ color: p.color }}>
                 {p.label}
               </span>
-              <span className="font-display font-bold text-lg text-[#f3f2ee] truncate">
+              <span className={`font-display font-bold text-lg truncate ${realmTheme ? realmTheme.titleText : 'text-[#f3f2ee]'}`}>
                 {charDef.name}
               </span>
+              {realmTheme && (
+                <span className={`text-[10px] font-mono-num font-bold ${realmTheme.subText}`}>
+                  · {realmTheme.label}
+                </span>
+              )}
               {isArchitect && (
                 <span className="inline-flex items-center gap-1 text-[10px] font-mono-num font-bold text-[#8fe2ff]">
                   <Cpu size={11} /> Mega-Turret Engineer
@@ -459,6 +559,10 @@ function PlayerShopPanel({
               HP {p.maxHp} · Armor {p.stats.armor} · Dodge {p.stats.dodge}% · Dmg{' '}
               {p.stats.damagePct >= 0 ? '+' : ''}
               {p.stats.damagePct}% · Curse {p.stats.curse}
+              {charDef.id === 'necromancer' && ` · Soulbound ${p.stats.soulbound} · Souls ${p.souls ?? 0}`}
+              {charDef.id === 'astra_scribe' && ` · Starlight ${p.stats.starlight}`}
+              {charDef.id === 'cinder_smith' && ` · Temper ${p.stats.temper}`}
+              {charDef.id === 'myco_brewer' && ` · Mycelium ${p.stats.mycelium}`}
             </div>
           </div>
         </div>
@@ -496,6 +600,90 @@ function PlayerShopPanel({
           )}
         </div>
       </div>
+
+      {/* Necromancer Graveyard Mastery Sub-Bar (Dual 6-Level Summon Tracks + Family Lock) */}
+      {charDef.isNecromancer && (() => {
+        const skLv = p.skullMasteryLv ?? 1;
+        const scLv = p.scytheMasteryLv ?? 1;
+        const skSum = p.skullTierSum ?? 0;
+        const scSum = p.scytheTierSum ?? 0;
+        const skNext = getNecroNextThreshold(skLv);
+        const scNext = getNecroNextThreshold(scLv);
+        const skPct = skLv >= 6 ? 100 : Math.min(100, (skSum / Math.max(1, skNext)) * 100);
+        const scPct = scLv >= 6 ? 100 : Math.min(100, (scSum / Math.max(1, scNext)) * 100);
+        return (
+          <div className="px-4 py-2 bg-[#1c2226] border-b border-[#2e3438] grid grid-cols-1 sm:grid-cols-[auto_1fr_1fr] gap-2.5 items-center text-[11px]">
+            <div className="font-mono-num text-[#c9c2b2] flex items-center gap-2">
+              <span className="font-bold text-[#3ee89b]">Souls {p.souls ?? 0}</span>
+              <span className="text-[#69747a]">·</span>
+              <span>
+                Path:{' '}
+                <strong className="text-[#f3f2ee]">
+                  {p.necroFamily === 'skull'
+                    ? 'Skull (Ghosts)'
+                    : p.necroFamily === 'scythe'
+                      ? 'Scythe (Skeletons)'
+                      : 'Choose Skull or Scythe'}
+                </strong>
+              </span>
+              <span className="text-[#69747a]">·</span>
+              <span>Cap {p.necroSummonCap ?? 3}</span>
+            </div>
+            <div className={`flex flex-col gap-0.5 ${p.necroFamily === 'scythe' ? 'opacity-45' : ''}`}>
+              <div className="flex items-center justify-between font-mono-num">
+                <span className="text-[#9cf6d9] font-semibold truncate">
+                  Skull · Lv {skLv} {getNecroGhostTitle(skLv)}
+                </span>
+                <span className="text-[#c9c2b2] shrink-0">
+                  {skLv >= 6 ? `${skSum} MAX` : `${skSum}/${skNext}`} · {p.skullSummonCost ?? 4}S
+                </span>
+              </div>
+              <div className="h-2 rounded-sm bg-[#121619] border border-[#2e3438] overflow-hidden grid grid-cols-6 gap-px p-px">
+                {[1, 2, 3, 4, 5, 6].map((seg) => (
+                  <div
+                    key={seg}
+                    className="h-full rounded-[1px]"
+                    style={{
+                      backgroundColor:
+                        seg <= skLv
+                          ? '#3ee89b'
+                          : seg === skLv + 1 && skPct > 0
+                            ? 'rgba(62,232,155,0.28)'
+                            : '#1d2428',
+                    }}
+                  />
+                ))}
+              </div>
+            </div>
+            <div className={`flex flex-col gap-0.5 ${p.necroFamily === 'skull' ? 'opacity-45' : ''}`}>
+              <div className="flex items-center justify-between font-mono-num">
+                <span className="text-[#e6dfd1] font-semibold truncate">
+                  Scythe · Lv {scLv} {getNecroSkeletonTitle(scLv)}
+                </span>
+                <span className="text-[#c9c2b2] shrink-0">
+                  {scLv >= 6 ? `${scSum} MAX` : `${scSum}/${scNext}`} · {p.scytheSummonCost ?? 5}S
+                </span>
+              </div>
+              <div className="h-2 rounded-sm bg-[#121619] border border-[#2e3438] overflow-hidden grid grid-cols-6 gap-px p-px">
+                {[1, 2, 3, 4, 5, 6].map((seg) => (
+                  <div
+                    key={seg}
+                    className="h-full rounded-[1px]"
+                    style={{
+                      backgroundColor:
+                        seg <= scLv
+                          ? '#c9c2b2'
+                          : seg === scLv + 1 && scPct > 0
+                            ? 'rgba(201,194,178,0.28)'
+                            : '#1d2428',
+                    }}
+                  />
+                ))}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Main Content Area */}
       <div
@@ -592,12 +780,14 @@ function PlayerShopPanel({
           ) : (
             <>
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#a8b0bc]">
-                <span className="font-semibold">
-                  {isArchitect
-                    ? 'Architect Custom Shop — Exclusive Mega-Turret Modules Only'
-                    : charDef.maxWeapons === 0
-                      ? `Items & Structures Only — ${charDef.name} cannot equip weapons`
-                      : 'T1 Gray · T2 Light Blue · T3 Purple · T4 Red (Scaling Only)'}
+                <span className={`font-semibold ${realmTheme ? realmTheme.subText : ''}`}>
+                  {realmTheme
+                    ? realmTheme.subtitle
+                    : isArchitect
+                      ? 'Architect Custom Shop — Exclusive Mega-Turret Modules Only'
+                      : charDef.maxWeapons === 0
+                        ? `Items & Structures Only — ${charDef.name} cannot equip weapons`
+                        : 'T1 Gray · T2 Light Blue · T3 Purple · T4 Red (Scaling Only)'}
                 </span>
                   <span className="font-mono-num text-[#d5dce6]">
                     Bans: {p.bannedIds.length}/5
@@ -636,9 +826,16 @@ function PlayerShopPanel({
                   const canAutoMerge =
                     isW &&
                     p.weapons.some((w) => w.id === offer.refId && w.tier === offer.tier && w.tier < 4);
+                  const necroFamilyBlocked =
+                    Boolean(charDef.isNecromancer) &&
+                    isW &&
+                    Boolean(p.necroFamily) &&
+                    ((p.necroFamily === 'skull' && offer.refId !== 'skull_of_the_undead') ||
+                      (p.necroFamily === 'scythe' && offer.refId !== 'the_scythe'));
                   const blockedWeapon =
                     isW &&
                     (charDef.maxWeapons === 0 ||
+                      necroFamilyBlocked ||
                       (charDef.onlyMelee && wDef?.kind !== 'melee') ||
                       (p.weapons.length >= charDef.maxWeapons && !canAutoMerge));
                   const blockedStruct = isStruct && totalStructures >= structureCap;
@@ -1292,6 +1489,18 @@ function PlayerShopPanel({
               <StatMini label="Shield" value={`${p.shieldHp}`} accent="#b7d8ff" tooltipKey="shield" />
               {charDef.isTrickster && (
                 <StatMini label="Confusion" value={`${p.stats.confusion}%`} accent="#f472b6" tooltipKey="confusion" />
+              )}
+              {(charDef.id === 'necromancer' || p.stats.soulbound > 0) && (
+                <StatMini label="Soulbound" value={`${p.stats.soulbound}`} accent="#3ee89b" tooltipKey="soulbound" />
+              )}
+              {(charDef.id === 'astra_scribe' || p.stats.starlight > 0) && (
+                <StatMini label="Starlight" value={`${p.stats.starlight}`} accent="#7dd3fc" tooltipKey="starlight" />
+              )}
+              {(charDef.id === 'cinder_smith' || p.stats.temper > 0) && (
+                <StatMini label="Temper" value={`${p.stats.temper}`} accent="#f97316" tooltipKey="temper" />
+              )}
+              {(charDef.id === 'myco_brewer' || p.stats.mycelium > 0) && (
+                <StatMini label="Mycelium" value={`${p.stats.mycelium}`} accent="#2dd4bf" tooltipKey="mycelium" />
               )}
             </div>
           </div>

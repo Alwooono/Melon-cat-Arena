@@ -32,6 +32,7 @@ export const BLOB_MADNESS_WAVES = 10;
 export const MIRROR_ARENA_WAVES = 10;
 export const JUNKYARD_WAVES = 10;
 export const GYM_WAVES = 10;
+export const GRAVEYARD_WAVES = 10;
 export const BOSS_RUSH_WAVES = 11;
 export const VS_MAX_ROUNDS = 5;
 export const SHOP_BAN_LIMIT = 5;
@@ -55,6 +56,7 @@ export const BOSS_ARCHETYPES: BossArchetypeDef[] = [
   { id: 'prism_sovereign', name: 'The Prism Sovereign', radius: 60, hpMult: 230, speed: 94, accentColor: '#7dd3fc', signature: 'Prism Laser · Mirror Decoys · Shard Nova', musicTrack: 'boss', modeOrigin: 'mirror_arena' },
   { id: 'old_mech', name: 'The Old Mech', radius: 78, hpMult: 250, speed: 80, accentColor: '#f59e0b', signature: 'Homing Missiles · Grab & Throw · Rocket Leap', musicTrack: 'boss', modeOrigin: 'junkyard' },
   { id: 'big_al', name: 'Big Al', radius: 76, hpMult: 240, speed: 86, accentColor: '#ef4444', signature: 'Barbell Slam · Protein Rage · Dumbbell Throw', musicTrack: 'big_al', modeOrigin: 'gym' },
+  { id: 'lord_sepulcher', name: 'Lord Sepulcher', radius: 74, hpMult: 255, speed: 84, accentColor: '#3ee89b', signature: 'Rising Headstones · Lantern Sweep · Bell of Awakening · Grave Siphon', musicTrack: 'grave_boss', modeOrigin: 'graveyard' },
   { id: 'chrono_rind', name: 'Chrono-Rind Sovereign', radius: 82, hpMult: 310, speed: 92, accentColor: '#ffd166', signature: 'Gravity Collapse · Time-Echo Replay · Arena Divide', musicTrack: 'chrono_rind', modeOrigin: 'boss_rush' },
 ];
 
@@ -77,6 +79,7 @@ export const CLASSIC_BOSS_IDS: BossArchetypeId[] = [
 
 export const ALL_BOSS_IDS: BossArchetypeId[] = [
   ...CLASSIC_BOSS_IDS,
+  'lord_sepulcher',
   'chrono_rind',
 ];
 
@@ -239,6 +242,19 @@ export const ARENA_CONFIGS: Record<
     ],
     desc: 'Rubberized lifting floor stocked with treadmills, squat racks, dumbbells & bench presses.',
   },
+  graveyard: {
+    name: 'The Graveyard',
+    width: 1980,
+    height: 1200,
+    obstacles: [
+      // Weathered stone mausoleums framing the central cobblestone crosspath
+      { x: 350, y: 260, w: 148, h: 112 },
+      { x: 1482, y: 260, w: 148, h: 112 },
+      { x: 350, y: 828, w: 148, h: 112 },
+      { x: 1482, y: 828, w: 148, h: 112 },
+    ],
+    desc: 'Fog-shrouded cobblestone cemetery ringed with iron gates, mossy crypts & flickering soul lanterns.',
+  },
   colosseum: {
     name: 'Grand Colosseum',
     width: 3200,
@@ -365,6 +381,22 @@ export const STAT_TOOLTIPS: Record<string, { title: string; desc: string }> = {
     title: 'Confusion',
     desc: 'Trickster exclusive! Chance on hit to baffle enemies so they wander in random directions. Fueled by equipping ??? class weapons.',
   },
+  soulbound: {
+    title: 'Soulbound',
+    desc: 'Marrow-Warden exclusive! Raises your undead summon cap, strengthens minion HP & damage, and empowers Cursed souls.',
+  },
+  starlight: {
+    title: 'Starlight',
+    desc: 'Astra-Scribe exclusive! Widens Star-Marked constellation link range, extends rune duration, and boosts starlight bursts.',
+  },
+  temper: {
+    title: 'Temper',
+    desc: 'Cinder-Smith exclusive! Increases Slag armor-shred potency, molten burst damage, and forge reaction heat.',
+  },
+  mycelium: {
+    title: 'Mycelium',
+    desc: 'Myco-Brewer exclusive! Expands spore cloud radius, boosts spread chance, and empowers pulsing mushroom turrets.',
+  },
   shield: {
     title: 'Shield',
     desc: 'Temporary protective barrier that absorbs damage before your real HP drops.',
@@ -398,6 +430,10 @@ export const BASE_STATS: PlayerStats = {
   healingBonusPct: 0,
   curse: 0,
   confusion: 0,
+  soulbound: 0,
+  starlight: 0,
+  temper: 0,
+  mycelium: 0,
 };
 
 // EXACT RARITY COLORS:
@@ -460,10 +496,10 @@ export const WEAPON_SETS: Record<WeaponSetId, WeaponSetDef> = {
   mystery: { id: 'mystery', name: '???', color: '#f0abfc', bg: 'rgba(240,171,252,0.18)', summary: '+Confusion Chance (Trickster)' },
   support: { id: 'support', name: 'Support', color: '#38ef7d', bg: 'rgba(56,239,125,0.18)', summary: '+Healing Bonus & +HP Regen' },
   symphony: { id: 'symphony', name: 'Symphony', color: '#fbbf24', bg: 'rgba(251,191,36,0.18)', summary: '+Atk Spd & +Healing Bonus' },
-  gravity: { id: 'gravity', name: 'Gravity', color: '#38bdf8', bg: 'rgba(56,189,248,0.18)', summary: '+Pickup Range & +Knockback' },
-  origami: { id: 'origami', name: 'Origami', color: '#fb7185', bg: 'rgba(251,113,133,0.18)', summary: '+Dodge & +Crit Chance' },
-  culinary: { id: 'culinary', name: 'Culinary', color: '#f97316', bg: 'rgba(249,115,22,0.18)', summary: '+Max HP & +AoE Size' },
-  nautical: { id: 'nautical', name: 'Nautical', color: '#2dd4bf', bg: 'rgba(45,212,191,0.18)', summary: '+Armor & +Dmg %' },
+  necromancy: { id: 'necromancy', name: 'Necromancy', color: '#3ee89b', bg: 'rgba(62,232,155,0.18)', summary: '+Soulbound & +Curse' },
+  celestial: { id: 'celestial', name: 'Celestial', color: '#7dd3fc', bg: 'rgba(125,211,252,0.2)', summary: '+Starlight & +Crit' },
+  forge: { id: 'forge', name: 'Forge', color: '#f97316', bg: 'rgba(249,115,22,0.2)', summary: '+Temper & +Armor' },
+  fungal: { id: 'fungal', name: 'Fungal', color: '#2dd4bf', bg: 'rgba(45,212,191,0.2)', summary: '+Mycelium & +Healing' },
 };
 
 export function computeActiveWeaponSets(weapons: Array<{ id: WeaponId }>): ActiveSetBonus[] {
@@ -539,21 +575,21 @@ export function computeActiveWeaponSets(weapons: Array<{ id: WeaponId }>): Activ
         mods = { attackSpeedPct: step * 8, healingBonusPct: step * 8 };
         bonusText = `+${mods.attackSpeedPct}% AtkSpd, +${mods.healingBonusPct}% Heal`;
         break;
-      case 'gravity':
-        mods = { pickupRange: step * 42, knockbackPct: step * 18 };
-        bonusText = `+${mods.pickupRange} Magnet, +${mods.knockbackPct}% KB`;
+      case 'necromancy':
+        mods = { soulbound: step * 10, curse: step * 3 };
+        bonusText = `+${mods.soulbound} Soulbound, +${mods.curse} Curse`;
         break;
-      case 'origami':
-        mods = { dodge: step * 5, critChance: step * 6 };
-        bonusText = `+${mods.dodge}% Dodge, +${mods.critChance}% Crit`;
+      case 'celestial':
+        mods = { starlight: step * 10, critChance: step * 5 };
+        bonusText = `+${mods.starlight} Starlight, +${mods.critChance}% Crit`;
         break;
-      case 'culinary':
-        mods = { maxHp: step * 8, aoeBonusPct: step * 12 };
-        bonusText = `+${Math.round((mods.maxHp ?? 0) * HP_MOD_SCALE)} HP, +${mods.aoeBonusPct}% AoE`;
+      case 'forge':
+        mods = { temper: step * 10, armor: step * 2 };
+        bonusText = `+${mods.temper} Temper, +${mods.armor} Arm`;
         break;
-      case 'nautical':
-        mods = { armor: step * 2, damagePct: step * 7 };
-        bonusText = `+${mods.armor} Arm, +${mods.damagePct}% Dmg`;
+      case 'fungal':
+        mods = { mycelium: step * 10, healingBonusPct: step * 10 };
+        bonusText = `+${mods.mycelium} Mycelium, +${mods.healingBonusPct}% Heal`;
         break;
     }
     bonuses.push({ id: setId, name: def.name, color: def.color, count, bonusText, mods });
@@ -1944,149 +1980,92 @@ export const CHARACTERS: CharacterDef[] = [
     unlockShort: '60 dash + 1.5k heal',
     accessory: { hueRotate: 42, saturate: 1.25, brightness: 1.08, rimColor: '#fbbf24', badgeType: 'conductor_vex' },
   },
+  // ==== NECROMANCER (Unlocked by clearing The Graveyard bonus map) ====
   {
-    id: 'magneto_pup',
-    name: 'Magneto-Pup',
-    tagline: 'Polarity-flipping gauss hound with rail-lance & vortex disc.',
-    startingWeapons: ['coil_rail_lance', 'scrap_vortex_disc'],
-    maxWeapons: 6,
-    dashAbility: 'polarity_flip',
-    statMods: { pickupRange: 120, armor: 2, knockbackPct: 24, rangedDmg: 3 },
-    specialTitle: 'Polarity Flip (North / South Aura)',
-    specialDescription: 'Replaces Dash with Polarity Flip: switches between North (pulls pickups & weak foes inward while granting shield) and South (blasts enemies, rivals & enemy projectiles violently outward!). Starts with Gravity tech weapons.',
-    statHighlights: [
-      { text: 'Dash -> Polarity Flip (North pull / South blast)', tone: 'special' },
-      { text: '2 exclusive Gravity weapons (Rail-Lance & Vortex Disc)', tone: 'special' },
-      { text: 'South pulse deflects nearby enemy bullets!', tone: 'positive' },
-      { text: '+120 Magnet, +2 Armor, +24% KB, +3 Ranged', tone: 'positive' },
-    ],
-    unlockRequirement: 'Collect 1,200 Seeds & 120 Engineering kills',
-    unlockShort: '1.2k seeds + 120 eng',
-    accessory: { hueRotate: 196, saturate: 1.4, brightness: 1.1, rimColor: '#38bdf8', badgeType: 'magneto_pup' },
-  },
-  {
-    id: 'origami_ronin',
-    name: 'Origami Ronin',
-    tagline: 'Paper-fold samurai with an exclusive 4-weapon Origami shop.',
-    startingWeapons: ['shuriken_flock', 'paper_crane_swarm', 'folded_katana', 'kabuto_fan'],
+    id: 'necromancer',
+    name: 'Necromancer',
+    tagline: 'Soul-harvesting death mage raising evolving Spectral Ghosts & Skeleton Warriors.',
+    startingWeapons: ['skull_of_the_undead', 'the_scythe'],
     maxWeapons: 6,
     isExclusiveShop: true,
-    dashAbility: 'thousand_fold',
-    statMods: { dodge: 12, critChance: 10, moveSpeedPct: 14, meleeDmg: 3 },
-    specialTitle: 'Thousand Fold + Origami Shop',
-    specialDescription: 'Shop & VS draft strictly offer only his 4 Origami weapons (Shuriken Flock, Paper Crane Swarm, Folded Katana, Kabuto Fan) + 4 Paper-Fold items! Replaces Dash with Thousand Fold: transforms into a razor crane slicing enemies with ink petals.',
+    isNecromancer: true,
+    exclusiveShopTheme: 'graveyard',
+    dashAbility: 'soul_summon',
+    statMods: { soulbound: 24, curse: 6, maxHp: 6, elementalDmg: 3 },
+    specialTitle: 'Souls, Dual 5-Level Mastery & Soul-Bound',
+    specialDescription: 'No dash! Enemies you slay drop Souls (private currency). Press Dash to spend Souls and summon an undead minion — Spectral Ghosts with Skull of the Undead (2× Souls & green smoke wither drain) or Skeleton Warriors with The Scythe. Equip ONLY Skulls OR ONLY Scythes! Combined weapon tiers fill each weapon’s separate 5-level side bar, evolving summon visuals, power, and Soul cost. Inflicts SOUL-BOUND to empower, hasten, and heal nearby summons.',
     statHighlights: [
-      { text: 'Exclusive Origami Shop (4 weapons + 4 items)', tone: 'special' },
-      { text: 'Dash -> Thousand Fold (slicing paper crane dash)', tone: 'special' },
-      { text: 'Katana marks foes; 3 marks trigger Fold Burst!', tone: 'positive' },
-      { text: '+12% Dodge, +10% Crit, +14% Spd, +3 Melee', tone: 'positive' },
+      { text: 'Dash -> Spend Souls to Summon (no dash escape)', tone: 'special' },
+      { text: 'Skull (2× Souls, Ghosts) OR Scythe (Skeletons) only', tone: 'special' },
+      { text: 'Separate 5-level side bars scale visuals & power', tone: 'positive' },
+      { text: 'Exclusive Graveyard Shop · 10 relics · Organ music', tone: 'positive' },
     ],
-    unlockRequirement: 'Reach Wave 8 melee-only or trigger 60 dodges',
-    unlockShort: 'Melee W8 or 60 dodge',
-    accessory: { hueRotate: -28, saturate: 1.18, brightness: 1.18, rimColor: '#fb7185', badgeType: 'origami_ronin' },
+    unlockRequirement: 'Beat Wave 10 of The Graveyard (Lord Sepulcher)',
+    unlockShort: 'Clear Graveyard W10',
+    accessory: { hueRotate: 145, saturate: 0.72, brightness: 0.86, rimColor: '#3ee89b', badgeType: 'necromancer' },
   },
   {
-    id: 'chrono_chef',
-    name: 'Chrono-Chef',
-    tagline: 'Time-bending cook dropping brass timer domes & hot baguettes.',
-    startingWeapons: ['baguette_mortar', 'pizza_cutter'],
+    id: 'astra_scribe',
+    name: 'Astra-Scribe',
+    tagline: 'Starlight librarian who inks constellations linking enemies in starbeams.',
+    startingWeapons: ['quill_of_comets', 'astral_orrery'],
     maxWeapons: 6,
-    dashAbility: 'oven_dome',
-    statMods: { maxHp: 14, aoeBonusPct: 16, elementalDmg: 3, healingBonusPct: 12 },
-    specialTitle: 'Flash Freeze Oven (Timer Dome)',
-    specialDescription: 'Replaces Dash with Flash Freeze Oven: drops a ticking brass dome that heavily slows & sizzles enemies inside, then DING! erupts into a golden soufflé blast that heals nearby allies! Wields Baguette Mortar & Spinning Pizza Cutter.',
+    exclusiveShopTheme: 'starlight',
+    dashAbility: 'page_fold',
+    statMods: { starlight: 20, critChance: 10, attackSpeedPct: 8, rangedDmg: 2 },
+    specialTitle: 'Starlight Archive · Constellations & Star-Marked',
+    specialDescription: 'Exclusive Starlight Observatory Shop (10 Celestial items + normal & exclusive weapons) with harp music! Quill of Comets & Astral Orrery tag foes with STAR-MARKED, drawing glowing constellation lines between them. Combos with Cursed (Soul Nova), Slagged (Supernova Prism), Chill (Comet Hail), and Burn/Fueled (Solar Flare)! Dash -> Page Fold blinks briefly & leaves a star-rune.',
     statHighlights: [
-      { text: 'Dash -> Oven Dome (slow-cook + soufflé heal blast)', tone: 'special' },
-      { text: '2 exclusive Culinary weapons (Baguette & Pizza Cutter)', tone: 'special' },
-      { text: 'Dome DING heals allies inside for 10% Max HP', tone: 'positive' },
-      { text: '+14 Max HP, +16% AoE, +3 Elem, +12% Heal', tone: 'positive' },
+      { text: 'Exclusive Stat: Starlight (link range & burst dmg)', tone: 'special' },
+      { text: 'Exclusive Starlight Shop + 10 items + Harp music', tone: 'special' },
+      { text: 'Star-Marked links foes & triggers Comet Hail', tone: 'positive' },
+      { text: 'Dash -> Page Fold (short blink + rune mark)', tone: 'positive' },
     ],
-    unlockRequirement: 'Forge 2 Tier IV merges or heal 3,500 HP',
-    unlockShort: '2 T4 or 3.5k heal',
-    accessory: { hueRotate: 26, saturate: 1.28, brightness: 1.12, rimColor: '#f97316', badgeType: 'chrono_chef' },
+    unlockRequirement: 'Clear Mirror Arena or defeat 8 total bosses',
+    unlockShort: 'Mirror Arena or 8 bosses',
+    accessory: { hueRotate: 215, saturate: 1.35, brightness: 1.05, rimColor: '#7dd3fc', badgeType: 'astra_scribe' },
   },
   {
-    id: 'captain_barnacle',
-    name: 'Captain Barnacle',
-    tagline: 'Deep-sea corsair with an exclusive 4-weapon Nautical shop.',
-    startingWeapons: ['anchor_flail', 'broadside_cannon', 'harpoon_repeater', 'kraken_bell'],
+    id: 'cinder_smith',
+    name: 'Cinder-Smith',
+    tagline: 'Volcano blacksmith who slags armor and hammers molten reactions.',
+    startingWeapons: ['forge_hammer', 'anvil_rail_bellows'],
     maxWeapons: 6,
-    isExclusiveShop: true,
-    dashAbility: 'tidal_surge',
-    statMods: { armor: 4, maxHp: 16, damagePct: 10, knockbackPct: 20 },
-    specialTitle: 'Tidal Surge + Nautical Shop',
-    specialDescription: 'Shop & VS draft strictly offer only his 4 Nautical weapons (Anchor Flail, Broadside Cannon, Harpoon Repeater, Kraken Tentacle Bell) + 4 Sea-Chest items! Replaces Dash with Tidal Surge: rides a roaring ocean wave crest leaving slowing brine pools.',
+    exclusiveShopTheme: 'forge',
+    dashAbility: 'bellows_puff',
+    statMods: { temper: 20, armor: 4, maxHp: 14, meleeDmg: 3 },
+    specialTitle: 'Volcanic Forge · Temper & Slagged Armor-Shred',
+    specialDescription: 'Exclusive Volcanic Forge Shop (10 Forge items + normal & exclusive weapons) with anvil-bass music! Forge Hammer & Anvil Rail-Bellows coat enemies and bosses in SLAGGED (+25%+ armor shatter). Combos explosively with Burn/Fueled (Meltdown), Chill (Thermal Shatter), Spores (Boiling Spore), and Star-Marked (Supernova Prism)! Dash -> Bellows Puff hops & vents knockback heat.',
     statHighlights: [
-      { text: 'Exclusive Nautical Shop (4 weapons + 4 items)', tone: 'special' },
-      { text: 'Dash -> Tidal Surge (wave ride + brine pools)', tone: 'special' },
-      { text: 'Kraken Bell erupts tentacles under enemies', tone: 'positive' },
-      { text: '+4 Armor, +16 HP, +10% Dmg, +20% KB', tone: 'positive' },
+      { text: 'Exclusive Stat: Temper (slag shred & blast dmg)', tone: 'special' },
+      { text: 'Exclusive Forge Shop + 10 items + Anvil music', tone: 'special' },
+      { text: 'Slagged + Burn/Fuel = Meltdown · + Chill = Shatter', tone: 'positive' },
+      { text: 'Dash -> Bellows Puff (heat hop + knockback)', tone: 'positive' },
     ],
-    unlockRequirement: 'Defeat 5 bosses across any runs',
-    unlockShort: '5 bosses defeated',
-    accessory: { hueRotate: 168, saturate: 1.35, brightness: 0.98, rimColor: '#2dd4bf', badgeType: 'captain_barnacle' },
+    unlockRequirement: 'Apply 120+ Burns or earn 60+ burning kills',
+    unlockShort: '120 burns or 60 burn kills',
+    accessory: { hueRotate: -22, saturate: 1.45, brightness: 0.96, rimColor: '#f97316', badgeType: 'cinder_smith' },
   },
   {
-    id: 'solaris_prism',
-    name: 'Solaris Prism',
-    tagline: 'Sun-mirror knight whose floating prisms refract & split lasers.',
-    startingWeapons: ['helios_beam_lance', 'prism_chakram'],
+    id: 'myco_brewer',
+    name: 'Myco-Brewer',
+    tagline: 'Fungal alchemist sprouting mushroom turrets and spreading glowing spores.',
+    startingWeapons: ['spore_mortar', 'mycelium_whip'],
     maxWeapons: 6,
-    isSolaris: true,
-    dashAbility: 'eclipse_lens',
-    statMods: { elementalDmg: 4, critChance: 10, dashCooldownPct: 14, moveSpeedPct: 6 },
-    specialTitle: 'Prism Satellites & Eclipse Lens',
-    specialDescription: 'Maintains 3 floating golden Prism Satellites around her. Her shots passing near a Prism REFRACT into twin rainbow sunbeams (+35% dmg)! Replaces Dash with Eclipse Lens: orbits all 3 Prisms tightly while sweeping a 360° solar cross-beam.',
+    exclusiveShopTheme: 'fungal',
+    dashAbility: 'puff_hop',
+    statMods: { mycelium: 20, healingBonusPct: 14, maxHp: 10, elementalDmg: 2 },
+    specialTitle: 'Fungal Grotto · Mycelium & Spreading Spores',
+    specialDescription: 'Exclusive Fungal Grotto Shop (10 Fungal items + normal & exclusive weapons) with bubbling marimba music! Spore Mortar sprouts pulsing Mushroom Turrets & Mycelium Whip chains SPORES across packs. Combos with Burn/Fueled (Spore Detonation), Cursed (Necro-Bloom), Chill (Permafrost Mold), and Slagged (Boiling Spore)! Dash -> Puff-Hop drops a spore cloud.',
     statHighlights: [
-      { text: '3 floating Prisms split & amplify her projectiles', tone: 'special' },
-      { text: 'Dash -> Eclipse Lens (rotating 360° cross-beam)', tone: 'special' },
-      { text: '2 exclusive Solar weapons (Beam Lance & Chakram)', tone: 'positive' },
-      { text: '+4 Elem, +10% Crit, +14% DashCD, +6% Spd', tone: 'positive' },
+      { text: 'Exclusive Stat: Mycelium (spore size & shroom power)', tone: 'special' },
+      { text: 'Exclusive Grotto Shop + 10 items + Marimba music', tone: 'special' },
+      { text: 'Spores spread & combo with Burn / Curse / Chill', tone: 'positive' },
+      { text: 'Dash -> Puff-Hop (toadstool hop + spore cloud)', tone: 'positive' },
     ],
-    unlockRequirement: 'Unlock Danger 1 or score 80 Frost kills',
-    unlockShort: 'D1 or 80 Frost kills',
-    accessory: { hueRotate: 52, saturate: 1.55, brightness: 1.2, rimColor: '#fde047', badgeType: 'solaris_prism' },
-  },
-  {
-    id: 'bone_dj',
-    name: 'Bone-DJ',
-    tagline: 'Rave necromancer summoning neon backup skeleton dancers.',
-    startingWeapons: ['vinyl_disc_launcher', 'mic_stand_scythe'],
-    maxWeapons: 6,
-    isBoneDj: true,
-    dashAbility: 'bass_drop',
-    statMods: { attackSpeedPct: 12, dodge: 8, curse: 6, moveSpeedPct: 8 },
-    specialTitle: 'Vinyl Hype & Bass Drop Graveyard',
-    specialDescription: 'Every defeat/VS hit charges his Vinyl Hype Meter! At 100%, summons a neon Backup Skeleton Dancer (up to 4) that orbits and fires skulls! Replaces Dash with Bass Drop Graveyard: slams EQ turntables knocking foes away & supercharging all dancers.',
-    statHighlights: [
-      { text: 'Hype Meter summons up to 4 Skeleton Dancers', tone: 'special' },
-      { text: 'Dash -> Bass Drop (EQ shockwave + dancer overdrive)', tone: 'special' },
-      { text: '2 exclusive Rave weapons (Vinyl Disc & Mic Scythe)', tone: 'positive' },
-      { text: '+12% AtkSpd, +8% Dodge, +6 Curse, +8% Spd', tone: 'positive' },
-    ],
-    unlockRequirement: 'Defeat 800 enemies or finish 2 VS matches',
-    unlockShort: '800 kills or 2 VS',
-    accessory: { hueRotate: 280, saturate: 1.6, brightness: 1.15, rimColor: '#e879f9', badgeType: 'bone_dj' },
-  },
-  {
-    id: 'tecton',
-    name: 'Tecton',
-    tagline: 'Volcanic mole-knight who tunnels underground & cracks the floor.',
-    startingWeapons: ['magma_bore_drill', 'seismic_fault_hammer'],
-    maxWeapons: 6,
-    dashAbility: 'burrow',
-    statMods: { maxHp: 22, armor: 5, meleeDmg: 4, knockbackPct: 28 },
-    specialTitle: 'Subterranean Burrow (Magma Eruption)',
-    specialDescription: 'Replaces Dash with Subterranean Burrow: dives underground (invulnerable while steering a glowing magma trench!) for 1.2s, then erupts in a volcanic geyser knocking foes airborne & shattering armor! Wields Magma Bore Drill & Seismic Fault Hammer.',
-    statHighlights: [
-      { text: 'Dash -> Burrow (invulnerable tunnel + magma erupt)', tone: 'special' },
-      { text: '2 exclusive Volcanic weapons (Drill & Fault Hammer)', tone: 'special' },
-      { text: 'Hammer slams send splitting lava fissures forward', tone: 'positive' },
-      { text: '+22 HP, +5 Armor, +4 Melee, +28% KB', tone: 'positive' },
-    ],
-    unlockRequirement: 'Take 3,000 dmg or deal 500 Thorns dmg',
-    unlockShort: '3k dmg or 500 thorns',
-    accessory: { hueRotate: -18, saturate: 1.45, brightness: 0.94, rimColor: '#f97316', badgeType: 'tecton' },
+    unlockRequirement: 'Heal 500+ total HP or win a Danger 2+ run',
+    unlockShort: '500 healed or win D2+',
+    accessory: { hueRotate: 148, saturate: 1.28, brightness: 1.04, rimColor: '#2dd4bf', badgeType: 'myco_brewer' },
   },
 ];
 
@@ -3136,518 +3115,223 @@ export const WEAPONS: WeaponDef[] = [
       { damage: 84, cooldown: 0.86, extraLabel: 'Golden symphony' },
     ],
   },
-  // ---- MAGNETO-PUP: 2 GRAVITY EXCLUSIVE WEAPONS ----
+  // ==== NECROMANCER MUTUALLY EXCLUSIVE WEAPONS (Skull of the Undead OR The Scythe) ====
   {
-    id: 'coil_rail_lance',
-    name: 'Coil Rail-Lance',
+    id: 'skull_of_the_undead',
+    name: 'Skull of the Undead',
     kind: 'ranged',
-    sets: ['gravity', 'mechanical'],
-    tags: ['Exclusive', 'Gravity', 'Pierce'],
-    exclusiveTo: 'magneto_pup',
-    baseDamage: 26,
-    cooldown: 0.86,
-    range: 520,
-    basePrice: 27,
-    color: '#38bdf8',
-    accent: '#e0f2fe',
-    scalingStat: 'rangedDmg',
-    scalingRatio: 1.25,
-    projectileSpeed: 880,
-    pierce: 5,
-    knockback: 185,
-    critMult: 2.0,
-    shortDesc: 'Copper railgun fires crackling gauss slugs through 5 targets',
-    upgradePath: [
-      { damage: 26, cooldown: 0.86, extraLabel: '5 pierce · Gauss arc' },
-      { damage: 38, cooldown: 0.77, extraLabel: '6 pierce · Faster slug' },
-      { damage: 54, cooldown: 0.68, extraLabel: '7 pierce · Arc splash' },
-      { damage: 78, cooldown: 0.58, extraLabel: 'Hyper-railbeam' },
-    ],
-  },
-  {
-    id: 'scrap_vortex_disc',
-    name: 'Scrap Vortex Disc',
-    kind: 'ranged',
-    sets: ['gravity', 'engineering'],
-    tags: ['Exclusive', 'Gravity', 'Saw'],
-    exclusiveTo: 'magneto_pup',
-    baseDamage: 18,
-    cooldown: 0.95,
-    range: 360,
-    basePrice: 26,
-    color: '#7dd3fc',
-    accent: '#f59e0b',
-    scalingStat: 'rangedDmg',
-    scalingRatio: 1.0,
-    projectileSpeed: 560,
-    boomerang: true,
-    pierce: 8,
-    aoeRadius: 34,
-    knockback: 140,
-    critMult: 1.75,
-    shortDesc: 'Magnetized returning sawblade disc that shreds crowds both ways',
-    upgradePath: [
-      { damage: 18, cooldown: 0.95, extraLabel: 'Returning magnet saw' },
-      { damage: 26, cooldown: 0.86, extraLabel: 'Wider shred radius' },
-      { damage: 37, cooldown: 0.76, extraLabel: 'Twin magnetic pull' },
-      { damage: 54, cooldown: 0.65, extraLabel: 'Orbital vortex saw' },
-    ],
-  },
-  // ---- ORIGAMI RONIN: 4 ORIGAMI EXCLUSIVE SHOP WEAPONS ----
-  {
-    id: 'shuriken_flock',
-    name: 'Shuriken Flock',
-    kind: 'ranged',
-    sets: ['origami', 'seed'],
-    tags: ['Exclusive', 'Origami', 'Volley'],
-    exclusiveTo: 'origami_ronin',
-    baseDamage: 13,
-    cooldown: 0.62,
+    sets: ['necromancy', 'shadow'],
+    tags: ['Exclusive', '2× Souls', 'Wither', 'Ghosts'],
+    exclusiveTo: 'necromancer',
+    baseDamage: 14,
+    cooldown: 0.42,
     range: 420,
-    basePrice: 23,
-    color: '#f8fafc',
-    accent: '#fb7185',
-    scalingStat: 'rangedDmg',
-    scalingRatio: 0.85,
-    projectileSpeed: 640,
-    pelletCount: 3,
-    spread: 0.24,
-    bounces: 1,
-    knockback: 45,
-    critMult: 1.9,
-    shortDesc: 'Throws 3 razor paper stars that bounce & slice in crisp arcs',
-    upgradePath: [
-      { damage: 13, cooldown: 0.62, extraLabel: '3 stars · 1 bounce' },
-      { damage: 19, cooldown: 0.56, extraLabel: '3 stars · 2 bounces' },
-      { damage: 27, cooldown: 0.5, extraLabel: '4 stars · 2 bounces' },
-      { damage: 39, cooldown: 0.43, extraLabel: '5 razor stars' },
-    ],
-  },
-  {
-    id: 'paper_crane_swarm',
-    name: 'Paper Crane Swarm',
-    kind: 'ranged',
-    sets: ['origami', 'support'],
-    tags: ['Exclusive', 'Origami', 'Homing'],
-    exclusiveTo: 'origami_ronin',
-    baseDamage: 17,
-    cooldown: 0.85,
-    range: 450,
-    basePrice: 26,
-    color: '#fda4af',
-    accent: '#fff1f2',
+    basePrice: 28,
+    color: '#3ee89b',
+    accent: '#9cf6d9',
     scalingStat: 'elementalDmg',
-    scalingRatio: 1.05,
-    projectileSpeed: 470,
-    homing: true,
-    pelletCount: 2,
-    spread: 0.35,
-    aoeRadius: 42,
-    knockback: 65,
-    critMult: 1.7,
-    shortDesc: 'Flapping homing cranes burst into petals & heal caster slightly',
-    upgradePath: [
-      { damage: 17, cooldown: 0.85, extraLabel: '2 cranes · Petal burst' },
-      { damage: 25, cooldown: 0.77, extraLabel: '2 cranes · Bigger heal' },
-      { damage: 35, cooldown: 0.68, extraLabel: '3 cranes · Homing' },
-      { damage: 50, cooldown: 0.6, extraLabel: 'Golden crane flock' },
-    ],
-  },
-  {
-    id: 'folded_katana',
-    name: 'Folded Katana',
-    kind: 'melee',
-    sets: ['origami', 'blade'],
-    tags: ['Exclusive', 'Origami', 'Mark'],
-    exclusiveTo: 'origami_ronin',
-    baseDamage: 24,
-    cooldown: 0.6,
-    range: 132,
-    basePrice: 27,
-    color: '#e2e8f0',
-    accent: '#e11d48',
-    scalingStat: 'meleeDmg',
-    scalingRatio: 1.25,
-    arcWidth: 2.0,
-    knockback: 145,
-    critMult: 2.1,
-    shortDesc: 'Ink-brush slash marks foes; 3 marks trigger massive Fold Burst!',
-    upgradePath: [
-      { damage: 24, cooldown: 0.6, extraLabel: '3-mark Fold Burst!' },
-      { damage: 35, cooldown: 0.54, extraLabel: 'Deeper crimson ink' },
-      { damage: 49, cooldown: 0.47, extraLabel: 'Wider brush arc' },
-      { damage: 70, cooldown: 0.41, extraLabel: 'Masterpiece cut' },
-    ],
-  },
-  {
-    id: 'kabuto_fan',
-    name: 'Kabuto Fan',
-    kind: 'melee',
-    sets: ['origami', 'heavy'],
-    tags: ['Exclusive', 'Origami', 'Gust'],
-    exclusiveTo: 'origami_ronin',
-    baseDamage: 19,
-    cooldown: 0.88,
-    range: 165,
-    basePrice: 25,
-    color: '#f43f5e',
-    accent: '#fef08a',
-    scalingStat: 'meleeDmg',
-    scalingRatio: 1.0,
-    arcWidth: 2.5,
-    shockwaveRadius: 115,
-    knockback: 310,
-    critMult: 1.65,
-    shortDesc: 'Massive war-fan gust slices foes & deflects nearby enemy bullets!',
-    upgradePath: [
-      { damage: 19, cooldown: 0.88, extraLabel: 'Deflects bullets!' },
-      { damage: 28, cooldown: 0.8, extraLabel: 'Stronger gust' },
-      { damage: 40, cooldown: 0.72, extraLabel: 'Tempest arc' },
-      { damage: 57, cooldown: 0.63, extraLabel: 'Typhoon fan' },
-    ],
-  },
-  // ---- CHRONO-CHEF: 2 CULINARY EXCLUSIVE WEAPONS ----
-  {
-    id: 'baguette_mortar',
-    name: 'Baguette Mortar',
-    kind: 'ranged',
-    sets: ['culinary', 'splash'],
-    tags: ['Exclusive', 'Culinary', 'Lob'],
-    exclusiveTo: 'chrono_chef',
-    baseDamage: 29,
-    cooldown: 1.12,
-    range: 420,
-    basePrice: 26,
-    color: '#d97706',
-    accent: '#fef3c7',
-    scalingStat: 'elementalDmg',
-    scalingRatio: 1.25,
-    projectileSpeed: 460,
-    aoeRadius: 86,
-    knockback: 185,
+    scalingRatio: 0.95,
+    lifeDrain: true,
+    knockback: 18,
     critMult: 1.75,
-    shortDesc: 'Tumbling golden baguettes burst into hot buttered crumb shrapnel',
+    shortDesc: 'Channels green smoke to wither enemies until death · 2× Souls · Fills Ghost Mastery bar',
     upgradePath: [
-      { damage: 29, cooldown: 1.12, extraLabel: '86px butter blast' },
-      { damage: 42, cooldown: 1.02, extraLabel: '98px crumb shrapnel' },
-      { damage: 58, cooldown: 0.9, extraLabel: '112px garlic boom' },
-      { damage: 82, cooldown: 0.78, extraLabel: 'Artisan super-loaf' },
+      { damage: 14, cooldown: 0.42, extraLabel: 'Green smoke drain · 2× Souls' },
+      { damage: 22, cooldown: 0.36, extraLabel: 'Thicker wither · +Soul-Bound' },
+      { damage: 34, cooldown: 0.3, extraLabel: 'Twin siphon wisps · 2× Souls' },
+      { damage: 50, cooldown: 0.25, extraLabel: 'Dread wither storm!' },
     ],
   },
   {
-    id: 'pizza_cutter',
-    name: 'Spinning Pizza Cutter',
-    kind: 'ranged',
-    sets: ['culinary', 'blade'],
-    tags: ['Exclusive', 'Culinary', 'Bounce'],
-    exclusiveTo: 'chrono_chef',
-    baseDamage: 18,
-    cooldown: 0.68,
-    range: 390,
-    basePrice: 25,
-    color: '#ef4444',
-    accent: '#fde047',
-    scalingStat: 'meleeDmg',
-    scalingRatio: 1.05,
-    projectileSpeed: 620,
-    bounces: 3,
-    pierce: 2,
-    knockback: 110,
-    critMult: 1.9,
-    shortDesc: 'Blazing twin roller-cutters slice & bounce between crowds',
-    upgradePath: [
-      { damage: 18, cooldown: 0.68, extraLabel: '3 bounces · Hot wheel' },
-      { damage: 26, cooldown: 0.61, extraLabel: '4 bounces · Crisp' },
-      { damage: 37, cooldown: 0.54, extraLabel: '5 bounces · Searing' },
-      { damage: 53, cooldown: 0.47, extraLabel: 'Wood-fired frenzy' },
-    ],
-  },
-  // ---- CAPTAIN BARNACLE: 4 NAUTICAL EXCLUSIVE SHOP WEAPONS ----
-  {
-    id: 'anchor_flail',
-    name: 'Anchor Flail',
+    id: 'the_scythe',
+    name: 'The Scythe',
     kind: 'melee',
-    sets: ['nautical', 'heavy'],
-    tags: ['Exclusive', 'Nautical', 'Slam'],
-    exclusiveTo: 'captain_barnacle',
+    sets: ['necromancy', 'blade'],
+    tags: ['Exclusive', 'Reap', 'Soul-Bound', 'Skeletons'],
+    exclusiveTo: 'necromancer',
     baseDamage: 28,
-    cooldown: 0.94,
-    range: 142,
-    basePrice: 26,
-    color: '#64748b',
-    accent: '#2dd4bf',
+    cooldown: 0.78,
+    range: 162,
+    basePrice: 28,
+    color: '#c9c2b2',
+    accent: '#3ee89b',
     scalingStat: 'meleeDmg',
     scalingRatio: 1.35,
-    arcWidth: 2.3,
-    shockwaveRadius: 96,
-    knockback: 310,
-    critMult: 1.9,
-    shortDesc: 'Chained iron anchor slams down with foaming tidal shockwaves',
-    upgradePath: [
-      { damage: 28, cooldown: 0.94, extraLabel: '96px foam slam' },
-      { damage: 41, cooldown: 0.85, extraLabel: '110px wave slam' },
-      { damage: 58, cooldown: 0.76, extraLabel: '126px kraken slam' },
-      { damage: 82, cooldown: 0.66, extraLabel: 'Leviathan anchor' },
-    ],
-  },
-  {
-    id: 'broadside_cannon',
-    name: 'Broadside Cannon',
-    kind: 'ranged',
-    sets: ['nautical', 'fire'],
-    tags: ['Exclusive', 'Nautical', 'Boom'],
-    exclusiveTo: 'captain_barnacle',
-    isFireWeapon: true,
-    baseDamage: 32,
-    cooldown: 1.18,
-    range: 430,
-    basePrice: 28,
-    color: '#334155',
-    accent: '#fb923c',
-    scalingStat: 'rangedDmg',
-    scalingRatio: 1.3,
-    projectileSpeed: 560,
-    aoeRadius: 82,
-    burnDuration: 3.5,
-    burnDps: 9,
-    knockback: 265,
-    critMult: 1.85,
-    shortDesc: 'Fuse-lit iron cannonballs explode into splinters & ignite foes',
-    upgradePath: [
-      { damage: 32, cooldown: 1.18, extraLabel: 'Blast + Burn' },
-      { damage: 46, cooldown: 1.06, extraLabel: 'Heavy powder' },
-      { damage: 64, cooldown: 0.94, extraLabel: 'Double splinter' },
-      { damage: 90, cooldown: 0.82, extraLabel: 'Galleon broadside' },
-    ],
-  },
-  {
-    id: 'harpoon_repeater',
-    name: 'Harpoon Repeater',
-    kind: 'ranged',
-    sets: ['nautical', 'mechanical'],
-    tags: ['Exclusive', 'Nautical', 'Pierce'],
-    exclusiveTo: 'captain_barnacle',
-    baseDamage: 22,
-    cooldown: 0.74,
-    range: 470,
-    basePrice: 25,
-    color: '#0d9488',
-    accent: '#e2e8f0',
-    scalingStat: 'rangedDmg',
-    scalingRatio: 1.15,
-    projectileSpeed: 740,
-    pierce: 3,
+    arcWidth: 2.35,
     knockback: 180,
-    critMult: 1.95,
-    shortDesc: 'Launches barbed steel harpoons with taut rope trails & bleed snap',
+    critMult: 2.0,
+    shortDesc: 'Sweeping bone-and-obsidian crescent arc · Marks Soul-Bound · Fills Legion Mastery bar',
     upgradePath: [
-      { damage: 22, cooldown: 0.74, extraLabel: '3 pierce · Rope yank' },
-      { damage: 32, cooldown: 0.67, extraLabel: '4 pierce · Deep barb' },
-      { damage: 45, cooldown: 0.6, extraLabel: '5 pierce · Steel cable' },
-      { damage: 64, cooldown: 0.52, extraLabel: 'Moby-slayer spear' },
+      { damage: 28, cooldown: 0.78, extraLabel: 'Wide reap · Soul-Bound' },
+      { damage: 41, cooldown: 0.7, extraLabel: 'Rending jade wave' },
+      { damage: 59, cooldown: 0.61, extraLabel: 'Double soul-rend arc' },
+      { damage: 84, cooldown: 0.52, extraLabel: 'Sovereign harvest cleave' },
     ],
   },
   {
-    id: 'kraken_bell',
-    name: 'Kraken Tentacle Bell',
+    id: 'quill_of_comets',
+    name: 'Quill of Comets',
     kind: 'ranged',
-    sets: ['nautical', 'splash'],
-    tags: ['Exclusive', 'Nautical', 'Whirlpool'],
-    exclusiveTo: 'captain_barnacle',
-    baseDamage: 25,
-    cooldown: 1.1,
-    range: 420,
-    basePrice: 29,
-    color: '#0f766e',
-    accent: '#c084fc',
-    scalingStat: 'elementalDmg',
-    scalingRatio: 1.25,
-    projectileSpeed: 480,
-    aoeRadius: 88,
-    chillDuration: 2.2,
-    knockback: 120,
-    critMult: 1.75,
-    shortDesc: 'Summons writhing ink-whirlpool tentacles under enemies to slap & slow',
-    upgradePath: [
-      { damage: 25, cooldown: 1.1, extraLabel: 'Ink whirlpool + slow' },
-      { damage: 36, cooldown: 0.99, extraLabel: 'Twin slap burst' },
-      { damage: 50, cooldown: 0.88, extraLabel: 'Deep-sea maelstrom' },
-      { damage: 72, cooldown: 0.76, extraLabel: 'Call of the Kraken' },
-    ],
-  },
-  // ---- SOLARIS PRISM: 2 SOLAR EXCLUSIVE WEAPONS ----
-  {
-    id: 'helios_beam_lance',
-    name: 'Helios Beam Lance',
-    kind: 'ranged',
-    sets: ['arcane', 'fire'],
-    tags: ['Exclusive', 'Solar', 'Refract'],
-    exclusiveTo: 'solaris_prism',
-    isFireWeapon: true,
-    baseDamage: 23,
-    cooldown: 0.78,
-    range: 510,
-    basePrice: 27,
-    color: '#fde047',
-    accent: '#ffffff',
-    scalingStat: 'elementalDmg',
-    scalingRatio: 1.2,
-    projectileSpeed: 760,
-    pierce: 4,
-    burnDuration: 2.5,
-    burnDps: 8,
-    knockback: 90,
-    critMult: 1.9,
-    shortDesc: 'Sunbeam lance refracts through Prism Satellites into twin rainbows!',
-    upgradePath: [
-      { damage: 23, cooldown: 0.78, extraLabel: 'Refracts off Prisms' },
-      { damage: 33, cooldown: 0.7, extraLabel: 'Hotter solar beam' },
-      { damage: 47, cooldown: 0.62, extraLabel: 'Wide sun-arc' },
-      { damage: 68, cooldown: 0.54, extraLabel: 'Supernova lance' },
-    ],
-  },
-  {
-    id: 'prism_chakram',
-    name: 'Prism Mirror Chakram',
-    kind: 'ranged',
-    sets: ['arcane', 'frost'],
-    tags: ['Exclusive', 'Solar', 'Bounce'],
-    exclusiveTo: 'solaris_prism',
-    baseDamage: 19,
-    cooldown: 0.74,
-    range: 430,
-    basePrice: 26,
-    color: '#7dd3fc',
-    accent: '#f472b6',
-    scalingStat: 'elementalDmg',
-    scalingRatio: 1.1,
-    projectileSpeed: 610,
-    bounces: 4,
-    chillDuration: 1.8,
-    knockback: 75,
-    critMult: 1.85,
-    shortDesc: 'Faceted crystal ring bounces & refracts off Prisms for bonus dmg',
-    upgradePath: [
-      { damage: 19, cooldown: 0.74, extraLabel: '4 bounces · Refract' },
-      { damage: 27, cooldown: 0.66, extraLabel: '5 bounces · Dazzle' },
-      { damage: 39, cooldown: 0.58, extraLabel: '6 bounces · Rainbow' },
-      { damage: 56, cooldown: 0.5, extraLabel: 'Infinite facet ring' },
-    ],
-  },
-  // ---- BONE-DJ: 2 RAVE NECROMANCER EXCLUSIVE WEAPONS ----
-  {
-    id: 'vinyl_disc_launcher',
-    name: 'Vinyl Disc Launcher',
-    kind: 'ranged',
-    sets: ['shadow', 'seed'],
-    tags: ['Exclusive', 'Rave', 'Bounce'],
-    exclusiveTo: 'bone_dj',
+    sets: ['celestial', 'arcane'],
+    tags: ['Exclusive', 'Pierce', 'Star-Marked'],
+    exclusiveTo: 'astra_scribe',
     baseDamage: 18,
-    cooldown: 0.66,
-    range: 430,
-    basePrice: 25,
-    color: '#1e1b4b',
-    accent: '#e879f9',
+    cooldown: 0.56,
+    range: 520,
+    basePrice: 27,
+    color: '#7dd3fc',
+    accent: '#fbbf24',
     scalingStat: 'rangedDmg',
     scalingRatio: 1.05,
+    projectileSpeed: 840,
+    pierce: 3,
+    knockback: 90,
+    critMult: 2.0,
+    shortDesc: 'Piercing star-ink bolts that tag foes with Star-Marked constellations.',
+    upgradePath: [
+      { damage: 18, cooldown: 0.56, extraLabel: '3 pierce · Mark' },
+      { damage: 26, cooldown: 0.49, extraLabel: '4 pierce · Wide' },
+      { damage: 37, cooldown: 0.42, extraLabel: '5 pierce · Twin arc' },
+      { damage: 54, cooldown: 0.36, extraLabel: 'Comet cascade' },
+    ],
+  },
+  {
+    id: 'astral_orrery',
+    name: 'Astral Orrery',
+    kind: 'ranged',
+    sets: ['celestial', 'seed'],
+    tags: ['Exclusive', 'Bounce', 'Star-Marked'],
+    exclusiveTo: 'astra_scribe',
+    baseDamage: 22,
+    cooldown: 0.88,
+    range: 480,
+    basePrice: 29,
+    color: '#fbbf24',
+    accent: '#38bdf8',
+    scalingStat: 'elementalDmg',
+    scalingRatio: 1.2,
     projectileSpeed: 620,
     bounces: 2,
-    pierce: 2,
-    knockback: 85,
-    critMult: 1.85,
-    shortDesc: 'Spinning neon LP records ricochet & charge the Vinyl Hype Meter!',
+    aoeRadius: 48,
+    knockback: 120,
+    critMult: 2.1,
+    shortDesc: 'Brass-and-sapphire planet orbs that split into comets near marked foes.',
     upgradePath: [
-      { damage: 18, cooldown: 0.66, extraLabel: '2 bounces · +Hype' },
-      { damage: 26, cooldown: 0.59, extraLabel: '3 bounces · +Hype' },
-      { damage: 37, cooldown: 0.52, extraLabel: '4 bounces · Neon trail' },
-      { damage: 53, cooldown: 0.45, extraLabel: 'Platinum LP storm' },
+      { damage: 22, cooldown: 0.88, extraLabel: '2 bounces · Split' },
+      { damage: 32, cooldown: 0.78, extraLabel: '3 bounces · Split' },
+      { damage: 46, cooldown: 0.68, extraLabel: '4 bounces · Nova' },
+      { damage: 66, cooldown: 0.58, extraLabel: 'Grand Equinox' },
     ],
   },
   {
-    id: 'mic_stand_scythe',
-    name: 'Mic-Stand Scythe',
+    id: 'forge_hammer',
+    name: 'Forge Hammer',
     kind: 'melee',
-    sets: ['shadow', 'blade'],
-    tags: ['Exclusive', 'Rave', 'Arc'],
-    exclusiveTo: 'bone_dj',
-    baseDamage: 24,
-    cooldown: 0.68,
-    range: 138,
-    basePrice: 26,
-    color: '#f472b6',
-    accent: '#38bdf8',
-    scalingStat: 'meleeDmg',
-    scalingRatio: 1.2,
-    arcWidth: 2.25,
-    lifeDrain: true,
-    knockback: 165,
-    critMult: 1.95,
-    shortDesc: 'Chrome boom-mic scythe sweeps bass arcs, drains life & builds Hype',
-    upgradePath: [
-      { damage: 24, cooldown: 0.68, extraLabel: 'Bass arc · Life drain' },
-      { damage: 35, cooldown: 0.61, extraLabel: 'Loud reverb' },
-      { damage: 49, cooldown: 0.54, extraLabel: 'Double bass drain' },
-      { damage: 70, cooldown: 0.46, extraLabel: 'Headliner encore' },
-    ],
-  },
-  // ---- TECTON: 2 VOLCANIC EXCLUSIVE WEAPONS ----
-  {
-    id: 'magma_bore_drill',
-    name: 'Magma Bore Drill',
-    kind: 'melee',
-    sets: ['heavy', 'fire'],
-    tags: ['Exclusive', 'Volcanic', 'Armor Melt'],
-    exclusiveTo: 'tecton',
+    sets: ['forge', 'heavy'],
+    tags: ['Exclusive', 'Slam', 'Slagged'],
+    exclusiveTo: 'cinder_smith',
     isFireWeapon: true,
-    baseDamage: 16,
-    cooldown: 0.36,
-    range: 118,
-    basePrice: 26,
-    color: '#b45309',
-    accent: '#fb923c',
-    scalingStat: 'meleeDmg',
-    scalingRatio: 0.85,
-    arcWidth: 1.15,
-    burnDuration: 3.0,
-    burnDps: 8,
-    knockback: 95,
-    critMult: 1.75,
-    shortDesc: 'Rapid molten auger drills armor shreds, hot rock chips & burns',
-    upgradePath: [
-      { damage: 16, cooldown: 0.36, extraLabel: 'Rapid drill · Melt' },
-      { damage: 23, cooldown: 0.32, extraLabel: 'Deeper auger' },
-      { damage: 33, cooldown: 0.28, extraLabel: 'White-hot bore' },
-      { damage: 47, cooldown: 0.24, extraLabel: 'Core-breaker drill' },
-    ],
-  },
-  {
-    id: 'seismic_fault_hammer',
-    name: 'Seismic Fault Hammer',
-    kind: 'melee',
-    sets: ['heavy', 'mechanical'],
-    tags: ['Exclusive', 'Volcanic', 'Fissure'],
-    exclusiveTo: 'tecton',
-    isFireWeapon: true,
-    baseDamage: 34,
-    cooldown: 1.12,
-    range: 152,
+    baseDamage: 32,
+    cooldown: 1.02,
+    range: 148,
     basePrice: 28,
-    color: '#44403c',
-    accent: '#f97316',
+    color: '#f97316',
+    accent: '#fde047',
     scalingStat: 'meleeDmg',
-    scalingRatio: 1.45,
-    arcWidth: 2.35,
-    shockwaveRadius: 118,
-    burnDuration: 3.5,
-    burnDps: 10,
-    knockback: 330,
-    critMult: 1.95,
-    shortDesc: 'Obsidian slam sends racing earth-crack lava fissures across the floor!',
+    scalingRatio: 1.4,
+    arcWidth: 2.2,
+    shockwaveRadius: 108,
+    burnDuration: 2.5,
+    burnDps: 8,
+    knockback: 310,
+    critMult: 2.0,
+    shortDesc: 'Molten anvil-hammer slam coating foes in armor-shredding Slagged.',
     upgradePath: [
-      { damage: 34, cooldown: 1.12, extraLabel: '3 lava fissures' },
-      { damage: 49, cooldown: 1.01, extraLabel: 'Longer cracks' },
-      { damage: 68, cooldown: 0.9, extraLabel: 'Wider magma vents' },
-      { damage: 96, cooldown: 0.78, extraLabel: 'Tectonic quake' },
+      { damage: 32, cooldown: 1.02, extraLabel: '108px Slag slam' },
+      { damage: 46, cooldown: 0.92, extraLabel: '124px Slag slam' },
+      { damage: 65, cooldown: 0.82, extraLabel: '142px ember wave' },
+      { damage: 92, cooldown: 0.72, extraLabel: 'Volcanic masterwork' },
+    ],
+  },
+  {
+    id: 'anvil_rail_bellows',
+    name: 'Anvil Rail-Bellows',
+    kind: 'ranged',
+    sets: ['forge', 'mechanical'],
+    tags: ['Exclusive', 'Pierce', 'Slagged'],
+    exclusiveTo: 'cinder_smith',
+    isFireWeapon: true,
+    baseDamage: 24,
+    cooldown: 0.74,
+    range: 490,
+    basePrice: 29,
+    color: '#ea580c',
+    accent: '#fbbf24',
+    scalingStat: 'rangedDmg',
+    scalingRatio: 1.15,
+    projectileSpeed: 880,
+    pierce: 3,
+    bounces: 1,
+    knockback: 210,
+    critMult: 1.95,
+    shortDesc: 'Furnace cannon firing superheated iron spikes that shred armor & Slag foes.',
+    upgradePath: [
+      { damage: 24, cooldown: 0.74, extraLabel: '3 pierce · Slag' },
+      { damage: 35, cooldown: 0.65, extraLabel: '4 pierce · Bounce' },
+      { damage: 50, cooldown: 0.56, extraLabel: 'Twin molten shard' },
+      { damage: 72, cooldown: 0.48, extraLabel: 'Core-forge rail' },
+    ],
+  },
+  {
+    id: 'spore_mortar',
+    name: 'Spore Mortar',
+    kind: 'ranged',
+    sets: ['fungal', 'splash'],
+    tags: ['Exclusive', 'Summon', 'Spores'],
+    exclusiveTo: 'myco_brewer',
+    baseDamage: 21,
+    cooldown: 1.48,
+    range: 460,
+    basePrice: 28,
+    color: '#2dd4bf',
+    accent: '#fb7185',
+    scalingStat: 'elementalDmg',
+    scalingRatio: 1.15,
+    aoeRadius: 88,
+    knockback: 110,
+    critMult: 1.8,
+    shortDesc: 'Lobs bioluminescent toadstools sprouting pulsing Mushroom Turrets & Spores.',
+    upgradePath: [
+      { damage: 21, cooldown: 1.48, extraLabel: 'Shroom Turret' },
+      { damage: 30, cooldown: 1.32, extraLabel: 'Wider spore cloud' },
+      { damage: 43, cooldown: 1.16, extraLabel: 'Rapid toxic darts' },
+      { damage: 62, cooldown: 0.98, extraLabel: 'Elder colony cap' },
+    ],
+  },
+  {
+    id: 'mycelium_whip',
+    name: 'Mycelium Whip',
+    kind: 'melee',
+    sets: ['fungal', 'blade'],
+    tags: ['Exclusive', 'Whip', 'Spores'],
+    exclusiveTo: 'myco_brewer',
+    baseDamage: 19,
+    cooldown: 0.54,
+    range: 168,
+    basePrice: 26,
+    color: '#14b8a6',
+    accent: '#fda4af',
+    scalingStat: 'meleeDmg',
+    scalingRatio: 1.1,
+    arcWidth: 1.25,
+    knockback: 145,
+    critMult: 1.9,
+    shortDesc: 'Elastic glowing fungal tendril lash spreading infectious Spores.',
+    upgradePath: [
+      { damage: 19, cooldown: 0.54, extraLabel: '168px Spore lash' },
+      { damage: 27, cooldown: 0.48, extraLabel: '186px Spore lash' },
+      { damage: 39, cooldown: 0.42, extraLabel: '204px cloud whip' },
+      { damage: 56, cooldown: 0.36, extraLabel: '226px bloom lash' },
     ],
   },
 ];
@@ -4320,103 +4004,289 @@ export const PASSIVE_ITEMS: PassiveItemDef[] = [
     detailDesc: 'The roaring ovation of a thousand arenas forged into golden laurel.',
     statMods: { damagePct: 32, attackSpeedPct: 22, healingBonusPct: 25, elementalDmg: 4 },
   },
-  // ---- ORIGAMI RONIN: 4 EXCLUSIVE ORIGAMI ITEMS (T1-T4) ----
+  // ==== NECROMANCER (10 Exclusive Graveyard Relics) ====
   {
-    id: 'crane_charm',
-    name: 'Paper Crane Charm',
-    basePrice: 18,
-    tier: 1,
-    color: '#fda4af',
-    icon: 'crane',
-    exclusiveTo: 'origami_ronin',
-    shortDesc: 'Ronin: +6% Dodge, +6% Move Speed',
-    detailDesc: 'A feather-light folded charm that catches wind around every sidestep.',
-    statMods: { dodge: 6, moveSpeedPct: 6 },
+    id: 'cracked_soul_jar', name: 'Cracked Soul-Jar', basePrice: 16, tier: 1, color: '#3ee89b', icon: 'lantern',
+    exclusiveTo: 'necromancer',
+    shortDesc: 'Necromancer: +8 Soulbound, +6 Max HP · +4 starting Souls per wave',
+    detailDesc: 'A fog-rimmed mason jar that hums with restless emerald wisps before every wave.',
+    statMods: { soulbound: 8, maxHp: 6 },
   },
   {
-    id: 'razored_crease',
-    name: 'Razored Crease',
-    basePrice: 28,
-    tier: 2,
-    color: '#fb7185',
-    icon: 'blade',
-    exclusiveTo: 'origami_ronin',
-    shortDesc: 'Ronin: +10% Crit, +3 Melee, +2 Ranged',
-    detailDesc: 'Pressed thrice under river stone until the very paper edge gleams.',
-    statMods: { critChance: 10, meleeDmg: 3, rangedDmg: 2 },
+    id: 'lantern_oil', name: 'Lantern Oil', basePrice: 17, tier: 1, color: '#9cf6d9', icon: 'vial',
+    exclusiveTo: 'necromancer',
+    shortDesc: 'Necromancer: +6 Soulbound, +8% Move Speed · Faster Ghost & Skeleton chase',
+    detailDesc: 'Distilled grave-lamp tallow brightening summon aggro speed and reach.',
+    statMods: { soulbound: 6, moveSpeedPct: 8 },
   },
   {
-    id: 'ink_scroll',
-    name: 'Crimson Ink Scroll',
-    basePrice: 40,
-    tier: 3,
-    color: '#e11d48',
-    icon: 'scroll',
-    exclusiveTo: 'origami_ronin',
-    shortDesc: 'Ronin: +22% Dmg, +10% Dodge, +16% DashCD',
-    detailDesc: 'Brushstrokes leap off the parchment, sharpening Thousand Fold dashes.',
-    statMods: { damagePct: 22, dodge: 10, dashCooldownPct: 16 },
+    id: 'mossy_fingerbone', name: 'Mossy Fingerbone', basePrice: 18, tier: 1, color: '#c9c2b2', icon: 'skull',
+    exclusiveTo: 'necromancer',
+    shortDesc: 'Necromancer: +7 Soulbound, +2 Curse · Hits may mark Soul-Bound',
+    detailDesc: 'A cold knuckle charm that latches ghostly threads onto afflicted foes.',
+    statMods: { soulbound: 7, curse: 2, elementalDmg: 2 },
   },
   {
-    id: 'golden_foil',
-    name: 'Gilded Origami Foil',
-    basePrice: 57,
-    tier: 4,
-    color: '#fde047',
-    icon: 'foil',
-    exclusiveTo: 'origami_ronin',
-    shortDesc: 'Ronin: +34% Dmg, +18% Crit, +12% Dodge, +5 Melee',
-    detailDesc: 'Unbreakable sunlit leaf-paper folded by the mythical thousand-fold smith.',
-    statMods: { damagePct: 34, critChance: 18, dodge: 12, meleeDmg: 5 },
-  },
-  // ---- CAPTAIN BARNACLE: 4 EXCLUSIVE NAUTICAL ITEMS (T1-T4) ----
-  {
-    id: 'barnacle_plate',
-    name: 'Barnacle Plate',
-    basePrice: 18,
-    tier: 1,
-    color: '#2dd4bf',
-    icon: 'shell',
-    exclusiveTo: 'captain_barnacle',
-    shortDesc: 'Captain: +2 Armor, +8 Max HP',
-    detailDesc: 'Thick salt-hardened hull plating encrusted with iron-tough sea shells.',
-    statMods: { armor: 2, maxHp: 8 },
+    id: 'iron_gate_key', name: 'Iron Gate Key', basePrice: 27, tier: 2, color: '#94a3b8', icon: 'shield',
+    exclusiveTo: 'necromancer',
+    shortDesc: 'Necromancer: +10 Soulbound, +45 Pickup Range · -10% Summon Soul cost',
+    detailDesc: 'Unlocks forgotten crypt latches, letting you raise undead for fewer Souls.',
+    statMods: { soulbound: 10, pickupRange: 45, dashCooldownPct: 12 },
   },
   {
-    id: 'brass_compass',
-    name: 'Brass Storm Compass',
-    basePrice: 28,
-    tier: 2,
-    color: '#f59e0b',
-    icon: 'compass',
-    exclusiveTo: 'captain_barnacle',
-    shortDesc: 'Captain: +12% Move Speed, +16% KB, +12% DashCD',
-    detailDesc: 'Always points straight toward plunder, bosses, and the high tide.',
-    statMods: { moveSpeedPct: 12, knockbackPct: 16, dashCooldownPct: 12 },
+    id: 'tattered_burial_shroud', name: 'Tattered Burial Shroud', basePrice: 29, tier: 2, color: '#34d399', icon: 'phantom',
+    exclusiveTo: 'necromancer',
+    shortDesc: 'Necromancer: +12 Soulbound, +2 Armor, +10 Max HP · Tougher undead',
+    detailDesc: 'Wraps spectral ghosts in sharper dread and shields skeleton warriors in rusted mail.',
+    statMods: { soulbound: 12, armor: 2, maxHp: 10 },
   },
   {
-    id: 'kraken_ink',
-    name: 'Bottle of Kraken Ink',
-    basePrice: 41,
-    tier: 3,
-    color: '#a855f7',
-    icon: 'ink',
-    exclusiveTo: 'captain_barnacle',
-    shortDesc: 'Captain: +20% Dmg, +18% AoE, +3 Elem',
-    detailDesc: 'Pitch-black abyssal pigment that supercharges whirlpools & cannon smoke.',
-    statMods: { damagePct: 20, aoeBonusPct: 18, elementalDmg: 3 },
+    id: 'censer_of_echoes', name: 'Censer of Echoes', basePrice: 30, tier: 2, color: '#3ee89b', icon: 'lantern',
+    exclusiveTo: 'necromancer',
+    shortDesc: 'Necromancer: +10 Soulbound, +14% AoE, +4 Curse · Soul-Bound deaths burst',
+    detailDesc: 'Swings emerald grave-smoke that detonates Soul-Bound foes into AoE pulses.',
+    statMods: { soulbound: 10, aoeBonusPct: 14, curse: 4 },
   },
   {
-    id: 'siren_pearl',
-    name: 'Siren Pearl Relic',
-    basePrice: 59,
-    tier: 4,
-    color: '#5eead4',
-    icon: 'pearl',
-    exclusiveTo: 'captain_barnacle',
-    shortDesc: 'Captain: +32% Dmg, +5 Armor, +20 HP, +20% Heal',
-    detailDesc: 'A luminous abyssal jewel humming with the unstoppable roar of the sea.',
-    statMods: { damagePct: 32, armor: 5, maxHp: 20, healingBonusPct: 20 },
+    id: 'bone_flute', name: 'Bone Flute', basePrice: 43, tier: 3, color: '#edf2ee', icon: 'note',
+    exclusiveTo: 'necromancer',
+    shortDesc: 'Necromancer: +16 Soulbound, +14% Atk Spd · +1 Max Summon Cap',
+    detailDesc: 'Calls an additional spirit or skeleton to your legion and quickens every swing.',
+    statMods: { soulbound: 16, attackSpeedPct: 14, moveSpeedPct: 6 },
+  },
+  {
+    id: 'withered_heart', name: 'Withered Heart', basePrice: 46, tier: 3, color: '#16a36b', icon: 'heart_drop',
+    exclusiveTo: 'necromancer',
+    shortDesc: 'Necromancer: +18 Soulbound, +16% Dmg, +4 Elem · Stronger wither & cleave',
+    detailDesc: 'Thickens Skull of the Undead smoke drains and widens The Scythe reaping arcs.',
+    statMods: { soulbound: 18, damagePct: 16, elementalDmg: 4, lifeSteal: 4 },
+  },
+  {
+    id: 'sepulcher_grimoire', name: 'Sepulcher Grimoire', basePrice: 62, tier: 4, color: '#3ee89b', icon: 'book',
+    exclusiveTo: 'necromancer', scalingKey: 'sepulcher_grimoire',
+    shortDesc: 'Necromancer T4: +24 Soulbound · Scales Dmg & Soulbound from Souls earned',
+    detailDesc: 'Ledger of every departed spirit: every 25 Souls harvested grants +4% Dmg & +2 Soulbound.',
+    statMods: { soulbound: 24, curse: 6, lifeSteal: 5 },
+  },
+  {
+    id: 'crown_of_hollow_kings', name: 'Crown of Hollow Kings', basePrice: 66, tier: 4, color: '#9cf6d9', icon: 'crown',
+    exclusiveTo: 'necromancer', scalingKey: 'crown_of_hollow_kings',
+    shortDesc: 'Necromancer T4: +28 Soulbound · Scales Armor & Dmg from Soulbound',
+    detailDesc: 'Sovereign iron-and-bone diadem: every 10 Soulbound grants +6% Dmg & +1 Armor.',
+    statMods: { soulbound: 28, maxHp: 18, damagePct: 18 },
+  },
+  // ==== ASTRA-SCRIBE (10 Exclusive Starlight Archive Items) ====
+  {
+    id: 'brass_bookmark', name: 'Brass Bookmark', basePrice: 16, tier: 1, color: '#fbbf24', icon: 'book',
+    exclusiveTo: 'astra_scribe',
+    shortDesc: 'Astra-Scribe: +8 Starlight, +5% Atk Spd',
+    detailDesc: 'Keeps your place across ten thousand twinkling star charts.',
+    statMods: { starlight: 8, attackSpeedPct: 5 },
+  },
+  {
+    id: 'starlight_inkwell', name: 'Starlight Inkwell', basePrice: 17, tier: 1, color: '#7dd3fc', icon: 'ink',
+    exclusiveTo: 'astra_scribe',
+    shortDesc: 'Astra-Scribe: +7 Starlight, +4% Crit, +1 Ranged',
+    detailDesc: 'Liquid nebula bottled for writing glowing constellation runes.',
+    statMods: { starlight: 7, critChance: 4, rangedDmg: 1 },
+  },
+  {
+    id: 'paper_sextant', name: 'Paper Sextant', basePrice: 18, tier: 1, color: '#bae6fd', icon: 'star',
+    exclusiveTo: 'astra_scribe',
+    shortDesc: 'Astra-Scribe: +6 Starlight, +35 Pickup Range, +4% Speed',
+    detailDesc: 'Folded brass-ink compass that aligns comet arcs effortlessly.',
+    statMods: { starlight: 6, pickupRange: 35, moveSpeedPct: 4 },
+  },
+  {
+    id: 'eclipse_lens', name: 'Eclipse Lens', basePrice: 28, tier: 2, color: '#38bdf8', icon: 'prism',
+    exclusiveTo: 'astra_scribe',
+    shortDesc: 'Astra-Scribe: +12 Starlight, +8% Crit, +10% AoE',
+    detailDesc: 'Focuses distant starbeams into sharp blinding flashes.',
+    statMods: { starlight: 12, critChance: 8, aoeBonusPct: 10 },
+  },
+  {
+    id: 'astral_atlas', name: 'Astral Atlas', basePrice: 29, tier: 2, color: '#fbbf24', icon: 'book',
+    exclusiveTo: 'astra_scribe',
+    shortDesc: 'Astra-Scribe: +14 Starlight, +3 Elem, +10% Dash CD',
+    detailDesc: 'Heavy leather sky-map charting secret constellation shortcuts.',
+    statMods: { starlight: 14, elementalDmg: 3, dashCooldownPct: 10 },
+  },
+  {
+    id: 'comet_monocle', name: 'Comet Monocle', basePrice: 30, tier: 2, color: '#e0f2fe', icon: 'star',
+    exclusiveTo: 'astra_scribe',
+    shortDesc: 'Astra-Scribe: +11 Starlight, +3 Ranged, +1 Pierce',
+    detailDesc: 'Spies weak points along the glowing thread of fate.',
+    statMods: { starlight: 11, rangedDmg: 3, pierceBonus: 1 },
+  },
+  {
+    id: 'orrery_gear', name: 'Orrery Gear', basePrice: 44, tier: 3, color: '#fbbf24', icon: 'gear',
+    exclusiveTo: 'astra_scribe',
+    shortDesc: 'Astra-Scribe: +18 Starlight, +16% Atk Spd, +10% Crit',
+    detailDesc: 'Precision celestial cog that spins orbiting planets faster.',
+    statMods: { starlight: 18, attackSpeedPct: 16, critChance: 10 },
+  },
+  {
+    id: 'tome_of_equinox', name: 'Tome of Equinox', basePrice: 46, tier: 3, color: '#7dd3fc', icon: 'book',
+    exclusiveTo: 'astra_scribe',
+    shortDesc: 'Astra-Scribe: +20 Starlight, +16% Dmg, +5 Elem',
+    detailDesc: 'Pages shift between silver moonlight and golden dawn.',
+    statMods: { starlight: 20, damagePct: 16, elementalDmg: 5 },
+  },
+  {
+    id: 'celestial_codex', name: 'Celestial Codex', basePrice: 63, tier: 4, color: '#38bdf8', icon: 'book',
+    exclusiveTo: 'astra_scribe', scalingKey: 'celestial_codex',
+    shortDesc: 'Astra-Scribe T4: +24 Starlight; Crit scales Dmg % & Star-links hit harder',
+    detailDesc: 'Living star-ledger: every 10% Crit grants +8% All Dmg & +2 Starlight.',
+    statMods: { starlight: 24, critChance: 12, pierceBonus: 1 },
+  },
+  {
+    id: 'astrolabe_heart', name: 'Astrolabe Heart', basePrice: 66, tier: 4, color: '#fde047', icon: 'star',
+    exclusiveTo: 'astra_scribe', scalingKey: 'astrolabe_heart',
+    shortDesc: 'Astra-Scribe T4: +26 Starlight; scales Atk Spd & Ranged from Starlight',
+    detailDesc: 'Spinning golden core: every 10 Starlight adds +6% Atk Spd & +2 Ranged.',
+    statMods: { starlight: 26, attackSpeedPct: 14, damagePct: 16 },
+  },
+  // ==== CINDER-SMITH (10 Exclusive Volcanic Forge Items) ====
+  {
+    id: 'leather_apron', name: 'Leather Apron', basePrice: 16, tier: 1, color: '#92400e', icon: 'shield',
+    exclusiveTo: 'cinder_smith',
+    shortDesc: 'Cinder-Smith: +8 Temper, +2 Armor',
+    detailDesc: 'Scorched hide stitched thick enough to shrug off forge sparks.',
+    statMods: { temper: 8, armor: 2 },
+  },
+  {
+    id: 'charcoal_tongs', name: 'Charcoal Tongs', basePrice: 17, tier: 1, color: '#f97316', icon: 'anvil',
+    exclusiveTo: 'cinder_smith',
+    shortDesc: 'Cinder-Smith: +7 Temper, +2 Melee, +4% Dmg',
+    detailDesc: 'Clamps red-hot iron billets straight onto enemy armor.',
+    statMods: { temper: 7, meleeDmg: 2, damagePct: 4 },
+  },
+  {
+    id: 'iron_ingot', name: 'Iron Ingot', basePrice: 18, tier: 1, color: '#cbd5e1', icon: 'anvil',
+    exclusiveTo: 'cinder_smith',
+    shortDesc: 'Cinder-Smith: +6 Temper, +8 Max HP, +15% KB',
+    detailDesc: 'Dense folded pig iron that packs extra punch into every slam.',
+    statMods: { temper: 6, maxHp: 8, knockbackPct: 15 },
+  },
+  {
+    id: 'quench_bucket', name: 'Quench Bucket', basePrice: 28, tier: 2, color: '#38bdf8', icon: 'shield',
+    exclusiveTo: 'cinder_smith',
+    shortDesc: 'Cinder-Smith: +12 Temper, +3 Armor, +1.0 HP/s',
+    detailDesc: 'Hissing steam cools tempered steel while mending weary arms.',
+    statMods: { temper: 12, armor: 3, hpRegen: 1.0 },
+  },
+  {
+    id: 'bellows_valve', name: 'Bellows Valve', basePrice: 29, tier: 2, color: '#fb923c', icon: 'flame',
+    exclusiveTo: 'cinder_smith',
+    shortDesc: 'Cinder-Smith: +12 Temper, +12% Atk Spd, +10% AoE',
+    detailDesc: 'Feeds fierce oxygen blasts straight into every swing and shot.',
+    statMods: { temper: 12, attackSpeedPct: 12, aoeBonusPct: 10 },
+  },
+  {
+    id: 'slag_crucible', name: 'Slag Crucible', basePrice: 30, tier: 2, color: '#f59e0b', icon: 'hammer',
+    exclusiveTo: 'cinder_smith',
+    shortDesc: 'Cinder-Smith: +14 Temper, +3 Melee, +3 Elem',
+    detailDesc: 'Brimming cauldron of white-hot dross ready to splash bosses.',
+    statMods: { temper: 14, meleeDmg: 3, elementalDmg: 3 },
+  },
+  {
+    id: 'masterwork_whetstone', name: 'Masterwork Whetstone', basePrice: 44, tier: 3, color: '#fde047', icon: 'hammer',
+    exclusiveTo: 'cinder_smith',
+    shortDesc: 'Cinder-Smith: +18 Temper, +16% Dmg, +10% Crit',
+    detailDesc: 'Hones forged spikes and hammer heads to a molten razor edge.',
+    statMods: { temper: 18, damagePct: 16, critChance: 10 },
+  },
+  {
+    id: 'molten_core', name: 'Molten Core', basePrice: 46, tier: 3, color: '#ef4444', icon: 'flame',
+    exclusiveTo: 'cinder_smith',
+    shortDesc: 'Cinder-Smith: +20 Temper, +18 Max HP, +4 Armor, +18% AoE',
+    detailDesc: 'A fist-sized piece of volcano heart beating inside your apron.',
+    statMods: { temper: 20, maxHp: 18, armor: 4, aoeBonusPct: 18 },
+  },
+  {
+    id: 'volcanic_anvil', name: 'Volcanic Anvil', basePrice: 63, tier: 4, color: '#f97316', icon: 'anvil',
+    exclusiveTo: 'cinder_smith', scalingKey: 'volcanic_anvil',
+    shortDesc: 'Cinder-Smith T4: +24 Temper; Slagged foes burst & Armor fuels Temper',
+    detailDesc: 'Black glass forge block: every 1 Armor grants +3% Dmg & +2 Temper.',
+    statMods: { temper: 24, armor: 5, knockbackPct: 24 },
+  },
+  {
+    id: 'sovereign_hammer_seal', name: 'Sovereign Hammer-Seal', basePrice: 66, tier: 4, color: '#fde047', icon: 'hammer',
+    exclusiveTo: 'cinder_smith', scalingKey: 'sovereign_hammer_seal',
+    shortDesc: 'Cinder-Smith T4: +26 Temper; Temper scales Melee & Elemental Dmg',
+    detailDesc: 'Royal smith mark: every 10 Temper grants +3 Melee & +3 Elemental Dmg.',
+    statMods: { temper: 26, damagePct: 18, bossDmgPct: 16 },
+  },
+  // ==== MYCO-BREWER (10 Exclusive Fungal Grotto Items) ====
+  {
+    id: 'damp_cap', name: 'Damp Cap', basePrice: 16, tier: 1, color: '#2dd4bf', icon: 'mushroom',
+    exclusiveTo: 'myco_brewer',
+    shortDesc: 'Myco-Brewer: +8 Mycelium, +6 Max HP',
+    detailDesc: 'Spongy cavern toadstool brimming with cool mineral sap.',
+    statMods: { mycelium: 8, maxHp: 6 },
+  },
+  {
+    id: 'glow_moss_vial', name: 'Glow-Moss Vial', basePrice: 17, tier: 1, color: '#5eead4', icon: 'spore',
+    exclusiveTo: 'myco_brewer',
+    shortDesc: 'Myco-Brewer: +7 Mycelium, +8% Heal, +0.6 HP/s',
+    detailDesc: 'Softly pulsing cave moss that knits scrapes between fights.',
+    statMods: { mycelium: 7, healingBonusPct: 8, hpRegen: 0.6 },
+  },
+  {
+    id: 'spore_satchel', name: 'Spore Satchel', basePrice: 18, tier: 1, color: '#fb7185', icon: 'spore',
+    exclusiveTo: 'myco_brewer',
+    shortDesc: 'Myco-Brewer: +8 Mycelium, +10% AoE, +2 Elem',
+    detailDesc: 'Leather pouch puffing fragrant teal spores on every step.',
+    statMods: { mycelium: 8, aoeBonusPct: 10, elementalDmg: 2 },
+  },
+  {
+    id: 'mycelial_thread', name: 'Mycelial Thread', basePrice: 28, tier: 2, color: '#14b8a6', icon: 'spore',
+    exclusiveTo: 'myco_brewer',
+    shortDesc: 'Myco-Brewer: +13 Mycelium, +10% Atk Spd, +6% Speed',
+    detailDesc: 'Living root filaments tying every mushroom turret together.',
+    statMods: { mycelium: 13, attackSpeedPct: 10, moveSpeedPct: 6 },
+  },
+  {
+    id: 'amber_truffle', name: 'Amber Truffle', basePrice: 29, tier: 2, color: '#fbbf24', icon: 'mushroom',
+    exclusiveTo: 'myco_brewer',
+    shortDesc: 'Myco-Brewer: +11 Mycelium, +12 Max HP, +14% Heal',
+    detailDesc: 'Prized subterranean delicacy bursting with restorative warmth.',
+    statMods: { mycelium: 11, maxHp: 12, healingBonusPct: 14 },
+  },
+  {
+    id: 'root_symbiote', name: 'Root Symbiote', basePrice: 30, tier: 2, color: '#4ade80', icon: 'mushroom',
+    exclusiveTo: 'myco_brewer',
+    shortDesc: 'Myco-Brewer: +12 Mycelium, +2 Armor, +4% Life Steal',
+    detailDesc: 'Tiny friendly fungus that sips stray energy from enemies.',
+    statMods: { mycelium: 12, armor: 2, lifeSteal: 4 },
+  },
+  {
+    id: 'hyphae_network', name: 'Hyphae Network', basePrice: 44, tier: 3, color: '#2dd4bf', icon: 'spore',
+    exclusiveTo: 'myco_brewer',
+    shortDesc: 'Myco-Brewer: +19 Mycelium, +20% AoE, +5 Elem',
+    detailDesc: 'Interlocking fungal web supercharging every toxic cloud.',
+    statMods: { mycelium: 19, aoeBonusPct: 20, elementalDmg: 5 },
+  },
+  {
+    id: 'cordyceps_extract', name: 'Cordyceps Extract', basePrice: 46, tier: 3, color: '#fb7185', icon: 'mushroom',
+    exclusiveTo: 'myco_brewer',
+    shortDesc: 'Myco-Brewer: +20 Mycelium, +16% Dmg, +8% Crit',
+    detailDesc: 'Potent glowing amber tonic driving spore colonies wild.',
+    statMods: { mycelium: 20, damagePct: 16, critChance: 8 },
+  },
+  {
+    id: 'elder_puffball', name: 'Elder Puffball', basePrice: 63, tier: 4, color: '#5eead4', icon: 'mushroom',
+    exclusiveTo: 'myco_brewer', scalingKey: 'elder_puffball',
+    shortDesc: 'Myco-Brewer T4: +24 Mycelium; shrooms heal allies & Heal boosts Mycelium',
+    detailDesc: 'Ancient giant cap: every 10% Healing Bonus grants +3 Mycelium & +3% AoE.',
+    statMods: { mycelium: 24, healingBonusPct: 20, hpRegen: 1.5 },
+  },
+  {
+    id: 'bioluminescent_heart', name: 'Bioluminescent Heart', basePrice: 66, tier: 4, color: '#fda4af', icon: 'spore',
+    exclusiveTo: 'myco_brewer', scalingKey: 'bioluminescent_heart',
+    shortDesc: 'Myco-Brewer T4: +26 Mycelium; Mycelium scales Max HP & Elemental Dmg',
+    detailDesc: 'Glowing cave core: every 10 Mycelium grants +6 Max HP* & +2 Elem Dmg.',
+    statMods: { mycelium: 26, damagePct: 16, aoeBonusPct: 22 },
   },
 ];
 
@@ -4654,6 +4524,67 @@ export function computePlayerStats(
     result.confusion = 0; // Confusion is exclusive to Trickster
   }
 
+  // Necromancer exclusive Soulbound stat & Tier IV relic converters!
+  if (characterId === 'necromancer') {
+    const grimCount = itemCounts['sepulcher_grimoire'] ?? 0;
+    if (grimCount > 0 && result.curse > 0) {
+      result.damagePct += Math.floor(result.curse / 4) * 8 * grimCount;
+      result.soulbound += Math.floor(result.curse / 4) * 2 * grimCount;
+    }
+    const crownCount = itemCounts['crown_of_hollow_kings'] ?? 0;
+    if (crownCount > 0 && result.soulbound > 0) {
+      result.damagePct += Math.floor(result.soulbound / 10) * 6 * crownCount;
+      result.armor += Math.floor(result.soulbound / 10) * crownCount;
+    }
+  } else {
+    result.soulbound = 0;
+  }
+
+  if (characterId === 'astra_scribe') {
+    const codexCount = itemCounts['celestial_codex'] ?? 0;
+    if (codexCount > 0 && result.critChance > 0) {
+      result.damagePct += Math.floor(result.critChance / 10) * 8 * codexCount;
+      result.starlight += Math.floor(result.critChance / 10) * 2 * codexCount;
+    }
+    const astroCount = itemCounts['astrolabe_heart'] ?? 0;
+    if (astroCount > 0 && result.starlight > 0) {
+      result.attackSpeedPct += Math.floor(result.starlight / 10) * 6 * astroCount;
+      result.rangedDmg += Math.floor(result.starlight / 10) * 2 * astroCount;
+    }
+  } else {
+    result.starlight = 0;
+  }
+
+  if (characterId === 'cinder_smith') {
+    const anvilCount = itemCounts['volcanic_anvil'] ?? 0;
+    if (anvilCount > 0 && result.armor > 0) {
+      result.damagePct += result.armor * 3 * anvilCount;
+      result.temper += result.armor * 2 * anvilCount;
+    }
+    const sealCount = itemCounts['sovereign_hammer_seal'] ?? 0;
+    if (sealCount > 0 && result.temper > 0) {
+      result.meleeDmg += Math.floor(result.temper / 10) * 3 * sealCount;
+      result.elementalDmg += Math.floor(result.temper / 10) * 3 * sealCount;
+    }
+  } else {
+    result.temper = 0;
+  }
+
+  if (characterId === 'myco_brewer') {
+    const elderCount = itemCounts['elder_puffball'] ?? 0;
+    if (elderCount > 0 && result.healingBonusPct > 0) {
+      result.mycelium += Math.floor(result.healingBonusPct / 10) * 3 * elderCount;
+      result.aoeBonusPct += Math.floor(result.healingBonusPct / 10) * 3 * elderCount;
+    }
+    const bioCount = itemCounts['bioluminescent_heart'] ?? 0;
+    if (bioCount > 0 && result.mycelium > 0) {
+      rawHpMods += Math.floor(result.mycelium / 10) * 6 * bioCount;
+      result.elementalDmg += Math.floor(result.mycelium / 10) * 2 * bioCount;
+    }
+  } else {
+    result.mycelium = 0;
+  }
+
   // Apply global Luck modification reduction (-60% on positive Luck mods)
   result.luck = Math.round(rawLuckMods > 0 ? rawLuckMods * LUCK_MOD_SCALE : rawLuckMods);
 
@@ -4672,6 +4603,10 @@ export function computePlayerStats(
   result.healingBonusPct = Math.max(-50, Math.round(result.healingBonusPct));
   result.curse = Math.max(0, Math.round(result.curse));
   result.confusion = Math.max(0, Math.min(85, Math.round(result.confusion)));
+  result.soulbound = Math.max(0, Math.round(result.soulbound));
+  result.starlight = Math.max(0, Math.round(result.starlight));
+  result.temper = Math.max(0, Math.round(result.temper));
+  result.mycelium = Math.max(0, Math.round(result.mycelium));
   return result;
 }
 
@@ -4692,3 +4627,68 @@ export function getXpForLevel(level: number, playerCount: number): number {
   const coopScale = 1 + (playerCount - 1) * 0.25;
   return Math.round((18 + (level - 1) * 12 + Math.pow(level - 1, 1.52) * 4.8) * coopScale);
 }
+
+// ==== NECROMANCER DUAL 6-LEVEL MASTERY BARS & SUMMON SCALING ====
+export const NECRO_MASTERY_THRESHOLDS = [0, 3, 6, 10, 15, 20] as const;
+
+export function getNecroMasteryLv(tierSum: number): 1 | 2 | 3 | 4 | 5 | 6 {
+  if (tierSum >= 20) return 6;
+  if (tierSum >= 15) return 5;
+  if (tierSum >= 10) return 4;
+  if (tierSum >= 6) return 3;
+  if (tierSum >= 3) return 2;
+  return 1;
+}
+
+export function getNecroNextThreshold(lv: 1 | 2 | 3 | 4 | 5 | 6): number {
+  if (lv === 1) return 3;
+  if (lv === 2) return 6;
+  if (lv === 3) return 10;
+  if (lv === 4) return 15;
+  if (lv === 5) return 20;
+  return 20;
+}
+
+export function getNecroSummonScale(lv: 1 | 2 | 3 | 4 | 5 | 6): number {
+  switch (lv) {
+    case 1: return 1.0;
+    case 2: return 1.4;
+    case 3: return 1.85;
+    case 4: return 2.35;
+    case 5: return 2.9;
+    case 6: return 3.5;
+  }
+}
+
+export function getNecroSummonCost(family: 'skull' | 'scythe', lv: 1 | 2 | 3 | 4 | 5 | 6, ironGateKeys = 0): number {
+  const base = family === 'skull' ? [8, 13, 20, 29, 40, 52] : [9, 14, 21, 30, 42, 55];
+  const mult = Math.pow(0.9, Math.min(4, ironGateKeys));
+  return Math.max(4, Math.round(base[lv - 1] * mult));
+}
+
+export function getNecroSummonCap(soulbound: number, boneFlutes = 0): number {
+  return Math.min(10, 3 + Math.floor(Math.max(0, soulbound) / 28) + boneFlutes);
+}
+
+export function getNecroGhostTitle(lv: 1 | 2 | 3 | 4 | 5 | 6): string {
+  switch (lv) {
+    case 1: return 'Pale Wisp';
+    case 2: return 'Grave Phantom';
+    case 3: return 'Lantern Wraith';
+    case 4: return 'Banshee Matron';
+    case 5: return 'Dread Revenant';
+    case 6: return 'Arch-Lich Phantom';
+  }
+}
+
+export function getNecroSkeletonTitle(lv: 1 | 2 | 3 | 4 | 5 | 6): string {
+  switch (lv) {
+    case 1: return 'Risen Bone';
+    case 2: return 'Grave Soldier';
+    case 3: return 'Crypt Halberdier';
+    case 4: return 'Obsidian Knight';
+    case 5: return 'Bone Sovereign';
+    case 6: return 'Sepulcher Titan';
+  }
+}
+

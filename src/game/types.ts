@@ -16,6 +16,7 @@ export type GameMode =
   | 'mirror_arena'
   | 'junkyard'
   | 'gym'
+  | 'graveyard'
   | 'vs'
   | 'boss_rush';
 
@@ -32,6 +33,7 @@ export type WinBadgeId =
   | 'mirror_arena'
   | 'junkyard'
   | 'gym'
+  | 'graveyard'
   | 'boss_rush';
 
 export type BossArchetypeId =
@@ -45,6 +47,7 @@ export type BossArchetypeId =
   | 'prism_sovereign'
   | 'old_mech'
   | 'big_al'
+  | 'lord_sepulcher'
   | 'chrono_rind';
 
 export interface BossArchetypeDef {
@@ -55,9 +58,9 @@ export interface BossArchetypeDef {
   speed: number;
   accentColor: string;
   signature: string;
-  musicTrack: 'boss' | 'big_al' | 'chrono_rind';
+  musicTrack: 'boss' | 'big_al' | 'chrono_rind' | 'grave_boss';
   dangerOrigin?: DangerLevel;
-  modeOrigin?: 'blob_madness' | 'mirror_arena' | 'junkyard' | 'gym' | 'boss_rush';
+  modeOrigin?: 'blob_madness' | 'mirror_arena' | 'junkyard' | 'gym' | 'graveyard' | 'boss_rush';
 }
 
 export type ArenaShape =
@@ -70,6 +73,7 @@ export type ArenaShape =
   | 'mirror_maze'
   | 'junkyard'
   | 'gym'
+  | 'graveyard'
   | 'colosseum'
   | 'boss_rush';
 
@@ -88,10 +92,10 @@ export type WeaponSetId =
   | 'mystery'
   | 'support'
   | 'symphony'
-  | 'gravity'
-  | 'origami'
-  | 'culinary'
-  | 'nautical';
+  | 'necromancy'
+  | 'celestial'
+  | 'forge'
+  | 'fungal';
 
 export type CharacterId =
   // Starter Beginners (6 unlocked from the start)
@@ -167,15 +171,14 @@ export type CharacterId =
   | 'fuel_technician'
   | 'forest_burner'
   | 'brewster'
-  // 8 Signature Expansion characters
+  // Signature Expansion (preserved)
   | 'conductor_vex'
-  | 'magneto_pup'
-  | 'origami_ronin'
-  | 'chrono_chef'
-  | 'captain_barnacle'
-  | 'solaris_prism'
-  | 'bone_dj'
-  | 'tecton';
+  // Realm Expansion characters (preserved: Astra-Scribe, Cinder-Smith, Myco-Brewer)
+  | 'astra_scribe'
+  | 'cinder_smith'
+  | 'myco_brewer'
+  // New Graveyard Summoner (unlocked by beating The Graveyard bonus map)
+  | 'necromancer';
 
 export type WeaponId =
   // Original 12
@@ -225,31 +228,16 @@ export type WeaponId =
   | 'bass_trombone'
   | 'tesla_violin'
   | 'grand_pipe_organ'
-  // Magneto-Pup (2 Gravity)
-  | 'coil_rail_lance'
-  | 'scrap_vortex_disc'
-  // Origami Ronin (4 Origami exclusive shop)
-  | 'shuriken_flock'
-  | 'paper_crane_swarm'
-  | 'folded_katana'
-  | 'kabuto_fan'
-  // Chrono-Chef (2 Culinary)
-  | 'baguette_mortar'
-  | 'pizza_cutter'
-  // Captain Barnacle (4 Nautical exclusive shop)
-  | 'anchor_flail'
-  | 'broadside_cannon'
-  | 'harpoon_repeater'
-  | 'kraken_bell'
-  // Solaris Prism (2 Solar)
-  | 'helios_beam_lance'
-  | 'prism_chakram'
-  // Bone-DJ (2 Rave)
-  | 'vinyl_disc_launcher'
-  | 'mic_stand_scythe'
-  // Tecton (2 Volcanic)
-  | 'magma_bore_drill'
-  | 'seismic_fault_hammer';
+  // Realm Expansion exclusive weapons (preserved: Astra-Scribe, Cinder-Smith, Myco-Brewer)
+  | 'quill_of_comets'
+  | 'astral_orrery'
+  | 'forge_hammer'
+  | 'anvil_rail_bellows'
+  | 'spore_mortar'
+  | 'mycelium_whip'
+  // Necromancer mutually exclusive weapons
+  | 'skull_of_the_undead'
+  | 'the_scythe';
 
 export type StructureId =
   | 'mine_layer'
@@ -332,6 +320,11 @@ export interface PlayerStats {
   curse: number;            // empowers cursed weapons/items & seed drops while edging up danger
   // Exclusive to Trickster
   confusion: number;        // % chance on hit to make enemies wander in random directions
+  // Exclusive to Realm Expansion & Necromancer characters
+  soulbound: number;        // Necromancer: empowers spectral ghosts & skeleton warriors
+  starlight: number;        // Astra-Scribe: widens constellation range, rune duration & burst dmg
+  temper: number;           // Cinder-Smith: boosts Slag armor-shred, burst dmg & forge heat
+  mycelium: number;         // Myco-Brewer: grows spore cloud radius, spread chance & shroom dmg
 }
 
 export type StatKey = keyof PlayerStats;
@@ -405,13 +398,10 @@ export interface CharacterAccessory {
     | 'forest_burner'
     | 'brewster'
     | 'conductor_vex'
-    | 'magneto_pup'
-    | 'origami_ronin'
-    | 'chrono_chef'
-    | 'captain_barnacle'
-    | 'solaris_prism'
-    | 'bone_dj'
-    | 'tecton';
+    | 'astra_scribe'
+    | 'cinder_smith'
+    | 'myco_brewer'
+    | 'necromancer';
 }
 
 export interface CharacterDef {
@@ -476,11 +466,11 @@ export interface CharacterDef {
   isFuelTechnician?: boolean;
   isForestBurner?: boolean;
   isBrewster?: boolean;
-  // 8 Signature Expansion flags
+  // Expansion & Necromancer flags
   isExclusiveShop?: boolean;
-  dashAbility?: 'drop_beat' | 'polarity_flip' | 'thousand_fold' | 'oven_dome' | 'tidal_surge' | 'eclipse_lens' | 'bass_drop' | 'burrow';
-  isSolaris?: boolean;
-  isBoneDj?: boolean;
+  dashAbility?: 'drop_beat' | 'page_fold' | 'bellows_puff' | 'puff_hop' | 'soul_summon';
+  isNecromancer?: boolean;
+  exclusiveShopTheme?: 'graveyard' | 'starlight' | 'forge' | 'fungal';
 }
 
 export interface WeaponSetDef {
@@ -690,7 +680,16 @@ export type ItemIconKey =
   | 'bandaid'
   | 'elixir'
   | 'amulet'
-  | 'leaf_heart';
+  | 'leaf_heart'
+  | 'tombstone'
+  | 'lantern'
+  | 'hourglass'
+  | 'book'
+  | 'star'
+  | 'anvil'
+  | 'hammer'
+  | 'mushroom'
+  | 'spore';
 
 export interface PassiveItemDef {
   id: string;
@@ -712,7 +711,15 @@ export interface PassiveItemDef {
     | 'briar_heart'
     | 'hex_idol'
     | 'blueprint_core'
-    | 'vital_prism';
+    | 'vital_prism'
+    | 'sepulcher_grimoire'
+    | 'crown_of_hollow_kings'
+    | 'celestial_codex'
+    | 'astrolabe_heart'
+    | 'volcanic_anvil'
+    | 'sovereign_hammer_seal'
+    | 'elder_puffball'
+    | 'bioluminescent_heart';
   statMods: Partial<PlayerStats>;
 }
 
@@ -838,6 +845,23 @@ export interface PlayerHudSnapshot {
   fueled?: boolean;
   burning?: boolean;
   doubleBurning?: boolean;
+  cursed?: boolean;
+  starMarked?: boolean;
+  slagged?: boolean;
+  spored?: boolean;
+  activeSummonCount?: number;
+  // Necromancer private Souls & dual 5-level Mastery bars
+  souls?: number;
+  totalSoulsEarned?: number;
+  necroFamily?: 'skull' | 'scythe' | null;
+  skullTierSum?: number;
+  scytheTierSum?: number;
+  skullMasteryLv?: 1 | 2 | 3 | 4 | 5 | 6;
+  scytheMasteryLv?: 1 | 2 | 3 | 4 | 5 | 6;
+  skullSummonCost?: number;
+  scytheSummonCost?: number;
+  necroSummonCap?: number;
+  necroSummonCd?: number;
 }
 
 export interface SavedPlayerRunState {
@@ -866,6 +890,9 @@ export interface SavedPlayerRunState {
   dodgesCount: number;
   gymMuscleStage: number;
   mechStage: 1 | 2 | 3 | 4;
+  souls?: number;
+  totalSoulsEarned?: number;
+  necroFamily?: 'skull' | 'scythe' | null;
 }
 
 export interface SavedRunState {
@@ -926,6 +953,7 @@ export interface SaveData {
   mirrorArenaCleared: boolean;
   junkyardCleared: boolean;
   gymCleared: boolean;
+  graveyardCleared: boolean;
   bossRushCleared: boolean;
   maxSpeedPctReached: number;
   vsCompletions: number;
